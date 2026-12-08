@@ -4,6 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { configureHttpApplication } from './app.setup';
 
+// Entry point khoi tao ung dung NestJS API va Swagger
 async function bootstrap() {
   if (process.env.W07_ENABLED === 'QA_DEC071') {
     const guard = await import('../../../scripts/lib/w07-dec071-target.cjs');
