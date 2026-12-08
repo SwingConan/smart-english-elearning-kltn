@@ -43,43 +43,55 @@ export type Version = Decision & {
   approvedAt?: string | null;
   submittedAt?: string | null;
 };
+export type VersionOfferSummary = {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  updatedAt: string;
+  versionId: string | null;
+  approvedTuitionFeeVnd: number | null;
+  enrollmentStart: string | null;
+  enrollmentEnd: string | null;
+  classStart: string | null;
+  classEnd: string | null;
+};
 export type VersionContext = {
-  offers: {
-    id: string;
-    code: string;
-    status: string;
-    updatedAt: string;
-    approvedTuitionFeeVnd: number;
-    versionId: string;
-  }[];
+  offers: VersionOfferSummary[];
   course: {
     id: string;
     title: string;
     description: string;
     level: string;
     skillScope: string;
+    isPublished: boolean;
     createdById: string;
   };
   canAuthor: boolean;
   legacyPrices: { id: string; code: string; name: string; tuitionFeeVnd: number | null }[];
+  legacyPricesAreApproved?: boolean;
   requiredApproval: {
     capability: string;
     scopeType: string;
     scopeId: string;
     independent: boolean;
   };
+  nextAdmissionPermission?: string;
+  priceDefault?: number | null;
+};
+export type VersionHistoryEvent = {
+  id: string;
+  actor_id: string;
+  kind: string;
+  reason: string;
+  po_reference: string | null;
+  created_at: string;
+  snapshot: Version;
 };
 export type VersionHistory = {
-  availability: string;
-  events: {
-    id: string;
-    actor_id: string;
-    kind: string;
-    reason: string;
-    po_reference: string | null;
-    created_at: string;
-    snapshot: Version;
-  }[];
+  availability: 'AVAILABLE' | 'UNAVAILABLE' | string;
+  reason?: string;
+  events: VersionHistoryEvent[];
 };
 export type Session = Decision & {
   sourceTemplateStatus?: {
@@ -113,7 +125,7 @@ export const planningApi = {
 export const academicState = (s: string) =>
   ({
     DRAFT: 'Nháp',
-    PENDING_APPROVAL: 'Chờ học vụ độc lập duyệt',
+    PENDING_APPROVAL: 'Chờ duyệt',
     PUBLISHED: 'Đã duyệt',
     SUPERSEDED: 'Đã có phiên bản thay thế',
     CANCELLED: 'Đã hủy',
@@ -154,7 +166,7 @@ export const sourceTemplateWarning = (s: Session) =>
   s.sourceTemplateStatus?.kind === 'STALE'
     ? ['PUBLISHED', 'SUPERSEDED', 'CANCELLED'].includes(s.state)
       ? 'Mẫu lịch tuần nguồn đã thay đổi. Buổi đã duyệt giữ nguyên snapshot; thay đổi giờ buổi cần một revision được duyệt riêng.'
-      : 'Mẫu lịch tuần đã thay đổi sau khi sinh buổi. Giữ nguyên giờ buổi nháp; cần học vụ độc lập kiểm tra lại nguồn trước khi duyệt.'
+      : 'Mẫu lịch tuần đã thay đổi sau khi sinh buổi. Giữ nguyên giờ buổi nháp. Quản lý Đào tạo cần đối chiếu lại mẫu lịch trước khi duyệt.'
     : s.sourceTemplateStatus?.kind === 'MISSING'
       ? 'Không tìm thấy mẫu nguồn; chưa thể duyệt buổi.'
       : '';

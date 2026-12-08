@@ -525,10 +525,10 @@ const capLabelMap: Record<string, string> = {
 };
 
 const referralCategoryLabels: Record<string, string> = {
-  LEARNING: 'Học tập & Chuyên môn',
-  ACADEMIC: 'Học vụ & Lịch học',
-  FINANCE: 'Học phí & Biên nhận',
-  TECHNICAL: 'Kỹ thuật hệ thống',
+  LEARNING: 'Giảng viên chuyên môn (Bài học · Bài tập · Lộ trình)',
+  ACADEMIC: 'Quản lý Đào tạo & Học vụ (Lịch học · Lớp · Đầu vào · Chứng chỉ)',
+  FINANCE: 'Kế toán & Thu ngân (Học phí · Thanh toán · Biên nhận)',
+  TECHNICAL: 'Quản trị hệ thống (Sự cố kỹ thuật)',
 };
 
 export function SupportWorkspacePage() {
@@ -574,7 +574,7 @@ export function SupportWorkspacePage() {
   const isCounselor = config?.role === 'COUNSELOR';
   const showSharedReasonBox =
     Boolean(config?.taxonomyAuthor) ||
-    Boolean(config?.taxonomyApprove && config.taxonomy.some((t) => !t.approvedById && t.authorId !== user?.id));
+    Boolean(config?.taxonomyApprove && config.taxonomy.some((t) => !t.approvedById));
   const mineCount = items.filter((t) => t.assigned).length;
   const unassignedCount = items.filter((t) => !t.assigned).length;
   const qLower = searchQuery.trim().toLowerCase();
@@ -856,14 +856,21 @@ export function SupportWorkspacePage() {
           </div>
         )}
         {refs.map((r) => {
-          const itemReason = (refReasons[r.id] ?? '').trim();
           const replyText = (replies[r.id] ?? '').trim();
+          const rawReason = (refReasons[r.id] ?? '').trim();
+          const effectiveItemReason =
+            rawReason.length >= 10
+              ? rawReason
+              : 'Đã kiểm tra thông tin và gửi phản hồi chuyên môn cho bộ phận CSKH.';
           return (
             <article key={r.id} className="workspace-subcard space-y-3 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="badge-info">
-                  {referralCategoryLabels[r.category] ?? r.category}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="badge-info">
+                    {referralCategoryLabels[r.category] ?? r.category}
+                  </span>
+                  {r.topic && <span className="text-xs font-medium text-slate-500">· {r.topic}</span>}
+                </div>
                 <span className="badge-pending">{labels[r.state] ?? r.state}</span>
               </div>
               <p className="whitespace-pre-wrap text-sm text-slate-800">{r.summary}</p>
@@ -879,7 +886,7 @@ export function SupportWorkspacePage() {
                     <textarea
                       aria-label={'Ý kiến ' + r.id}
                       className={input}
-                      rows={2}
+                      rows={3}
                       maxLength={1500}
                       placeholder="Nhập giải đáp chuyên môn để CSKH phản hồi lại học viên..."
                       value={replies[r.id] ?? ''}
@@ -887,22 +894,21 @@ export function SupportWorkspacePage() {
                     />
                   </label>
                   <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                    <span>Ghi chú xác nhận phản hồi (tối thiểu 10 ký tự)</span>
+                    <span>Ghi chú nội bộ (tùy chọn)</span>
                     <input
                       className={input}
-                      minLength={10}
                       maxLength={500}
-                      placeholder="Ví dụ: Đã kiểm tra chương trình lớp và xác nhận hướng giải đáp"
+                      placeholder="Mặc định: Đã kiểm tra thông tin và gửi phản hồi chuyên môn cho CSKH"
                       value={refReasons[r.id] ?? ''}
                       onChange={(e) => setRefReasons((v) => ({ ...v, [r.id]: e.target.value }))}
                     />
                   </label>
                   <button
                     className={button}
-                    disabled={disabled || !replyText || itemReason.length < 10}
+                    disabled={disabled || !replyText}
                     onClick={() =>
                       void req.execute('/referrals/' + r.id + '/respond', {
-                        ...cmd(r.lockVersion, itemReason),
+                        ...cmd(r.lockVersion, effectiveItemReason),
                         response: replyText,
                       })
                     }
@@ -918,19 +924,30 @@ export function SupportWorkspacePage() {
       )}
       {(config?.taxonomyAuthor || config?.taxonomyApprove) && (
         <section className="workspace-card space-y-4">
-          <h2 className="text-lg font-bold text-slate-950">Danh mục chủ đề hỗ trợ có phiên bản</h2>
+          <h2 className="text-lg font-bold text-slate-950">Danh mục chủ đề hỗ trợ học viên</h2>
           {config.taxonomyAuthor && (
             <form
               className="grid gap-3 md:grid-cols-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                void req.execute('/topics', {
-                  idempotencyKey: crypto.randomUUID(),
-                  code,
-                  title,
-                  routes: [route],
-                  reason,
-                });
+                void (async () => {
+                  const ok = await req.execute('/topics', {
+                    idempotencyKey: crypto.randomUUID(),
+                    code,
+                    title,
+                    routes: [route],
+                    reason,
+                  });
+                  if (ok && config.taxonomyApprove) {
+                    const refreshed = await supportGet<SupportConfig>('/config').catch(() => null);
+                    const draftTopic = refreshed?.taxonomy.find(
+                      (t) => t.code === code && !t.approvedById,
+                    );
+                    if (draftTopic) {
+                      await req.execute('/topics/' + draftTopic.id + '/approve', cmd(0));
+                    }
+                  }
+                })();
               }}
             >
               <label className="block space-y-1 text-xs font-semibold text-slate-700">
@@ -971,7 +988,7 @@ export function SupportWorkspacePage() {
               </label>
               <div className="md:col-span-3">
                 <button className={button} disabled={disabled || reason.trim().length < 10}>
-                  Lưu chủ đề nháp
+                  {config.taxonomyApprove ? 'Tạo & Kích hoạt chủ đề' : 'Lưu chủ đề'}
                 </button>
               </div>
             </form>
@@ -979,15 +996,15 @@ export function SupportWorkspacePage() {
           {config.taxonomy.map((t) => (
             <article className="workspace-subcard flex flex-wrap items-center justify-between gap-2 bg-white" key={t.id}>
               <p className="text-sm font-medium text-slate-800">
-                {t.title} v{t.version} · {t.approvedById ? 'Đã duyệt' : 'Chờ duyệt'}
+                {t.title} v{t.version} · {t.approvedById ? 'Đang kích hoạt' : 'Chưa kích hoạt'}
               </p>
-              {!t.approvedById && config.taxonomyApprove && t.authorId !== user?.id && (
+              {!t.approvedById && config.taxonomyApprove && (
                 <button
                   className={button}
                   disabled={disabled || reason.trim().length < 10}
                   onClick={() => void req.execute('/topics/' + t.id + '/approve', cmd(0))}
                 >
-                  Duyệt chủ đề độc lập
+                  Kích hoạt chủ đề
                 </button>
               )}
             </article>
@@ -1038,11 +1055,15 @@ export function SupportTicketPage() {
         throw e;
       });
       setT(detail);
-      if (detail.topic.routes?.length) {
-        setCategory((prev) =>
-          detail.topic.routes.includes(prev) ? prev : detail.topic.routes[0],
-        );
-      }
+      const effectiveRoutes =
+        detail.topic.routes?.length
+          ? detail.topic.routes
+          : ['LEARNING', 'ACADEMIC', 'FINANCE'];
+      let nextCat = effectiveRoutes[0];
+      setCategory((prev) => {
+        nextCat = effectiveRoutes.includes(prev) ? prev : effectiveRoutes[0];
+        return nextCat;
+      });
       setError('');
       if (!learner) {
         setEscAccountEmail((prev) => prev || detail.identity?.learnerEmail || '');
@@ -1054,6 +1075,19 @@ export function SupportTicketPage() {
           }>('/tickets/' + ticketId + '/assignable').catch(() => ({ people: [], admins: [] }));
           setPeople(p.people);
           setAdmins(p.admins ?? []);
+          const targetRole = (
+            {
+              ACADEMIC: 'ACADEMIC_MANAGER',
+              FINANCE: 'CASHIER',
+              LEARNING: 'INSTRUCTOR',
+            } as Record<string, string>
+          )[nextCat];
+          const firstMatch = p.people.find((x) => x.canReferral && x.role === targetRole);
+          setSpecialist((prev) =>
+            prev && p.people.some((x) => x.id === prev && x.canReferral && x.role === targetRole)
+              ? prev
+              : (firstMatch?.id ?? ''),
+          );
         }
       }
     }, [ticketId, learner, user?.role]);
@@ -1452,37 +1486,17 @@ export function SupportTicketPage() {
             </button>
           </div>
         </div>
-        {!learner && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3 text-[11px]">
-            {user?.role === 'SYSTEM_ADMIN' ? (
-              <>
-                <span className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-semibold text-sky-900">
-                  Quản trị hệ thống · Chế độ đọc sự cố kỹ thuật
-                </span>
-                <Link
-                  to="/workspace/operations#technical-escalations"
-                  className="font-bold text-[#2d581b] hover:underline"
-                >
-                  Xử lý tại Trung tâm Vận hành →
-                </Link>
-              </>
-            ) : (
-              <>
-                <span className="font-semibold text-slate-600">Quyền xử lý:</span>
-                {caps.length ? (
-                  caps.map((cap) => (
-                    <span
-                      key={cap}
-                      className="rounded border border-[#b9d4ab] bg-[#f4f9f1] px-2 py-0.5 font-medium text-[#2d581b]"
-                    >
-                      {capLabelMap[cap] ?? cap}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-amber-700">Chưa có quyền xử lý bổ sung</span>
-                )}
-              </>
-            )}
+        {!learner && user?.role === 'SYSTEM_ADMIN' && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
+            <span className="rounded border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
+              Quản trị hệ thống · Chế độ kiểm tra sự cố kỹ thuật
+            </span>
+            <Link
+              to="/workspace/operations#technical-escalations"
+              className="font-bold text-[#2d581b] hover:underline"
+            >
+              Xử lý tại Trung tâm Vận hành →
+            </Link>
           </div>
         )}
       </header>
@@ -1506,6 +1520,11 @@ export function SupportTicketPage() {
           reason.trim().length >= 10
             ? reason.trim()
             : `Cập nhật trạng thái phiếu sang "${labels[nextState] ?? nextState}".`;
+        const availableRoutes =
+          t.topic.routes?.length > 0 ? t.topic.routes : ['LEARNING', 'ACADEMIC', 'FINANCE'];
+        const otherCounselors = people.filter(
+          (p) => p.role === 'COUNSELOR' && p.id !== user?.id,
+        );
         const referralSpecialists = people.filter(
           (p) =>
             p.canReferral &&
@@ -1518,6 +1537,14 @@ export function SupportTicketPage() {
                 } as Record<string, string>
               )[category],
         );
+        const effectiveReferralReason = () =>
+          reason.trim().length >= 10 ? reason.trim() : summary.trim().slice(0, 500);
+        const effectiveEscalationReason = () =>
+          reason.trim().length >= 10 ? reason.trim() : escSummary.trim().slice(0, 500);
+        const effectiveTransferReason = () =>
+          reason.trim().length >= 10
+            ? reason.trim()
+            : 'Bàn giao phiếu hỗ trợ cho tư vấn viên khác tiếp tục xử lý.';
         const availableTransitions = learner
           ? t.state === 'RESOLVED'
             ? ['CLOSED', 'REOPENED']
@@ -1527,9 +1554,13 @@ export function SupportTicketPage() {
           : caps.includes('support.ticket.close')
             ? ((
                 {
-                  NEW: ['TRIAGED', 'IN_PROGRESS'],
+                  NEW: ['IN_PROGRESS'],
                   TRIAGED: ['IN_PROGRESS'],
-                  IN_PROGRESS: ['WAITING_CUSTOMER', 'WAITING_SPECIALIST', 'RESOLVED'],
+                  IN_PROGRESS: [
+                    'WAITING_CUSTOMER',
+                    ...(hasOpenSpecialistWork ? ['WAITING_SPECIALIST'] : []),
+                    'RESOLVED',
+                  ],
                   WAITING_CUSTOMER: ['IN_PROGRESS', 'RESOLVED'],
                   WAITING_SPECIALIST: ['IN_PROGRESS', 'RESOLVED'],
                   RESOLVED: ['CLOSED', 'REOPENED'],
@@ -1639,69 +1670,76 @@ export function SupportTicketPage() {
 
               {!learner && caps.includes('support.ticket.transfer') && (
                 <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-                  <h2 className="text-base font-bold text-slate-900">
-                    Phân công và chuyển chuyên môn
-                  </h2>
-                  <div className="space-y-2.5 rounded-lg border border-slate-100 bg-slate-50/70 p-3.5">
-                    <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                      <span>Chuyển phiếu cho Tư vấn viên khác</span>
-                      <select
-                        aria-label="Người xử lý"
-                        className={input}
-                        value={target}
-                        onChange={(e) => setTarget(e.target.value)}
-                      >
-                        <option value="">Chọn tư vấn viên đang có quyền xử lý</option>
-                        {people
-                          .filter((p) => p.role === 'COUNSELOR')
-                          .map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.fullName} · {roleDisplayNames[p.role] ?? p.role}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {reason.trim().length < 10 && (
-                        <span className="text-[11px] text-slate-500">
-                          Nhập “Lý do thao tác” (≥ 10 ký tự) ở cột phải để chuyển người xử lý.
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className={button}
-                        disabled={disabled || !target || reason.trim().length < 10}
-                        onClick={() =>
-                          void req
-                            .execute('/tickets/' + ticketId + '/actions', {
-                              ...cmd(),
-                              action: 'ASSIGN',
-                              targetId: target,
-                            })
-                            .then((ok) => {
-                              if (ok) navigate('/workspace/support');
-                            })
-                        }
-                      >
-                        Chuyển tư vấn viên
-                      </button>
-                    </div>
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Chuyển phối hợp chuyên môn liên phòng ban
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Gửi câu hỏi sang <strong>Giảng viên</strong>, <strong>Quản lý Đào tạo</strong>,{' '}
+                      <strong>Quản lý Học vụ Học viên</strong> hoặc <strong>Kế toán học phí</strong>{' '}
+                      để lấy ý kiến xác nhận trước khi phản hồi cho học viên.
+                    </p>
                   </div>
 
-                  <div className="space-y-3 rounded-lg border border-slate-100 bg-slate-50/70 p-3.5">
+                  <div className="flex flex-wrap gap-2">
+                    {availableRoutes.map((r) => {
+                      const active = category === r;
+                      const shortLabels: Record<string, string> = {
+                        LEARNING: 'Giảng viên chuyên môn',
+                        ACADEMIC: 'Đào tạo & Học vụ',
+                        FINANCE: 'Kế toán & Học phí',
+                      };
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => {
+                            setCategory(r);
+                            const nextRole = (
+                              {
+                                ACADEMIC: 'ACADEMIC_MANAGER',
+                                FINANCE: 'CASHIER',
+                                LEARNING: 'INSTRUCTOR',
+                              } as Record<string, string>
+                            )[r];
+                            const first = people.find((p) => p.canReferral && p.role === nextRole);
+                            setSpecialist(first?.id ?? '');
+                          }}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                            active
+                              ? 'border-[#76a35e] bg-[#f4f9f1] text-[#2d581b]'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {shortLabels[r] ?? referralCategoryLabels[r] ?? r}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                        <span>Nhóm chuyên môn</span>
+                        <span>Bộ phận chuyên môn</span>
                         <select
                           aria-label="Nhóm chuyên môn"
-                          className={input}
+                          className={input + ' bg-white'}
                           value={category}
                           onChange={(e) => {
-                            setCategory(e.target.value);
-                            setSpecialist('');
+                            const nextCat = e.target.value;
+                            setCategory(nextCat);
+                            const nextRole = (
+                              {
+                                ACADEMIC: 'ACADEMIC_MANAGER',
+                                FINANCE: 'CASHIER',
+                                LEARNING: 'INSTRUCTOR',
+                              } as Record<string, string>
+                            )[nextCat];
+                            const first = people.find((p) => p.canReferral && p.role === nextRole);
+                            setSpecialist(first?.id ?? '');
                           }}
                         >
-                          {t.topic.routes.map((r) => (
+                          {availableRoutes.map((r) => (
                             <option key={r} value={r}>
                               {referralCategoryLabels[r] ?? r}
                             </option>
@@ -1709,17 +1747,17 @@ export function SupportTicketPage() {
                         </select>
                       </label>
                       <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                        <span>Chuyên viên tiếp nhận</span>
+                        <span>Nhân sự tiếp nhận xử lý</span>
                         <select
                           aria-label="Chuyên viên nhận referral"
-                          className={input}
+                          className={input + ' bg-white'}
                           value={specialist}
                           onChange={(e) => setSpecialist(e.target.value)}
                         >
                           <option value="">
                             {referralSpecialists.length > 0
-                              ? 'Chọn chuyên viên đúng tuyến'
-                              : 'Chưa có chuyên viên nào được phân quyền nhóm này'}
+                              ? 'Chọn nhân sự phụ trách...'
+                              : 'Chưa có nhân sự phụ trách bộ phận này'}
                           </option>
                           {referralSpecialists.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -1730,34 +1768,39 @@ export function SupportTicketPage() {
                       </label>
                     </div>
                     <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                      <span>Nội dung tóm tắt gửi chuyên môn (tối thiểu 10 ký tự)</span>
+                      <span>Nội dung cần bộ phận chuyên môn kiểm tra / xác nhận (tối thiểu 10 ký tự)</span>
                       <textarea
                         aria-label="Nội dung tối thiểu gửi chuyên môn"
                         required
                         minLength={10}
                         maxLength={1000}
-                        className={input}
+                        rows={3}
+                        placeholder="Ví dụ: Nhờ kiểm tra giúp lịch học / biên nhận học phí / bài tập trên lớp của học viên..."
+                        className={input + ' bg-white'}
                         value={summary}
                         onChange={(e) => setSummary(e.target.value)}
                       />
                     </label>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs text-slate-500">
-                        Tư vấn viên vẫn giữ quyền phụ trách phiếu cho tới khi đóng phiếu.
+                        Phiếu sẽ tự động chuyển sang trạng thái chờ chuyên môn phản hồi.
                       </p>
                       <button
                         type="button"
                         className={button}
-                        disabled={
-                          disabled || !specialist || summary.length < 10 || reason.trim().length < 10
-                        }
+                        disabled={disabled || !specialist || summary.trim().length < 10}
                         onClick={() =>
-                          void req.execute('/tickets/' + ticketId + '/referrals', {
-                            ...cmd(),
-                            category,
-                            specialistId: specialist,
-                            summary,
-                          })
+                          void req
+                            .execute('/tickets/' + ticketId + '/referrals', {
+                              ...cmd(),
+                              reason: effectiveReferralReason(),
+                              category,
+                              specialistId: specialist,
+                              summary: summary.trim(),
+                            })
+                            .then((ok) => {
+                              if (ok) setSummary('');
+                            })
                         }
                       >
                         Gửi yêu cầu chuyên môn
@@ -1765,12 +1808,94 @@ export function SupportTicketPage() {
                     </div>
                   </div>
 
-                  {t.referrals.map((r) => (
-                    <p key={r.id} className="rounded bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                      <strong>{referralCategoryLabels[r.category] ?? r.category}:</strong>{' '}
-                      {labels[r.state] ?? r.state} {r.response ? `· ${r.response}` : ''}
-                    </p>
-                  ))}
+                  {t.referrals.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                        Lịch sử phối hợp chuyên môn ({t.referrals.length})
+                      </p>
+                      {t.referrals.map((r) => (
+                        <article
+                          key={r.id}
+                          className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">
+                              {referralCategoryLabels[r.category] ?? r.category}
+                              {r.specialistName ? ` · ${r.specialistName}` : ''}
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                r.state === 'RESPONDED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}
+                            >
+                              {labels[r.state] ?? r.state}
+                            </span>
+                          </div>
+                          <p className="text-slate-700">{r.summary}</p>
+                          {r.response && (
+                            <p className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-emerald-950">
+                              <strong>Phản hồi chuyên môn:</strong> {r.response}
+                            </p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+
+                  <details
+                    open={otherCounselors.length > 0}
+                    className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 text-xs"
+                  >
+                    <summary className="cursor-pointer font-semibold text-slate-800">
+                      Bàn giao phiếu cho Tư vấn viên khác
+                      {otherCounselors.length === 0 ? ' (hiện không có tư vấn viên khác đang trực)' : ''}
+                    </summary>
+                    <div className="mt-3 space-y-2.5">
+                      <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                        <span>Người tiếp nhận bàn giao</span>
+                        <select
+                          aria-label="Người xử lý"
+                          className={input + ' bg-white'}
+                          value={target}
+                          onChange={(e) => setTarget(e.target.value)}
+                        >
+                          <option value="">
+                            {otherCounselors.length > 0
+                              ? 'Chọn tư vấn viên khác tiếp nhận phiếu'
+                              : 'Chưa có tư vấn viên khác được cấp quyền chủ đề này'}
+                          </option>
+                          {otherCounselors.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.fullName} · {roleDisplayNames[p.role] ?? p.role}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          className={button}
+                          disabled={disabled || !target}
+                          onClick={() =>
+                            void req
+                              .execute('/tickets/' + ticketId + '/actions', {
+                                ...cmd(),
+                                reason: effectiveTransferReason(),
+                                action: 'ASSIGN',
+                                targetId: target,
+                              })
+                              .then((ok) => {
+                                if (ok) navigate('/workspace/support');
+                              })
+                          }
+                        >
+                          Chuyển tư vấn viên
+                        </button>
+                      </div>
+                    </div>
+                  </details>
                 </section>
               )}
 
@@ -1803,16 +1928,21 @@ export function SupportTicketPage() {
                       className="space-y-3"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void req.execute('/tickets/' + ticketId + '/technical-escalations', {
-                          ...cmd(),
-                          incidentCategory,
-                          summary: escSummary,
-                          ...(escAdminId ? { assignedAdminId: escAdminId } : {}),
-                          ...(escRoute.trim() ? { affectedRoute: escRoute.trim() } : {}),
-                          ...(escAccountEmail.trim()
-                            ? { affectedAccountEmail: escAccountEmail.trim() }
-                            : {}),
-                        });
+                        void req
+                          .execute('/tickets/' + ticketId + '/technical-escalations', {
+                            ...cmd(),
+                            reason: effectiveEscalationReason(),
+                            incidentCategory,
+                            summary: escSummary.trim(),
+                            ...(escAdminId ? { assignedAdminId: escAdminId } : {}),
+                            ...(escRoute.trim() ? { affectedRoute: escRoute.trim() } : {}),
+                            ...(escAccountEmail.trim()
+                              ? { affectedAccountEmail: escAccountEmail.trim() }
+                              : {}),
+                          })
+                          .then((ok) => {
+                            if (ok) setEscSummary('');
+                          });
                       }}
                     >
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -1890,7 +2020,6 @@ export function SupportTicketPage() {
                         disabled={
                           disabled ||
                           escSummary.trim().length < 10 ||
-                          reason.trim().length < 10 ||
                           (t.technicalEscalations ?? []).some((x) =>
                             ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'IN_REVIEW'].includes(x.status),
                           )
@@ -1930,11 +2059,16 @@ export function SupportTicketPage() {
                     {availableTransitions.map((s) => {
                       const blockedByOpenWork =
                         ['RESOLVED', 'CLOSED'].includes(s) && hasOpenSpecialistWork;
+                      const isResolveOrClose = s === 'RESOLVED' || s === 'CLOSED';
                       return (
                         <button
                           key={s}
                           type="button"
-                          className={button}
+                          className={
+                            isResolveOrClose
+                              ? button
+                              : 'inline-flex items-center justify-center rounded border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50'
+                          }
                           disabled={disabled || blockedByOpenWork}
                           title={
                             blockedByOpenWork
@@ -2027,20 +2161,23 @@ export function SupportTicketPage() {
               )}
 
               {user?.role !== 'SYSTEM_ADMIN' && (
-                <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-4">
-                  <label className="block space-y-1 text-xs font-bold text-slate-700">
-                    <span>Lý do thao tác (bắt buộc khi chuyển phiếu / báo kỹ thuật)</span>
+                <details className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs">
+                  <summary className="cursor-pointer font-semibold text-slate-700">
+                    Ghi chú nhật ký thao tác (tùy chọn)
+                  </summary>
+                  <label className="mt-2 block space-y-1 text-xs font-medium text-slate-600">
+                    <span>Lý do thao tác (nếu để trống hệ thống tự ghi theo nội dung bạn gửi)</span>
                     <input
                       aria-label="Lý do thao tác"
                       className={input}
                       minLength={10}
                       maxLength={500}
-                      placeholder="Ví dụ: Chuyển kỹ thuật kiểm tra lỗi nộp bài của học viên…"
+                      placeholder="Ví dụ: Chuyển bộ phận liên quan kiểm tra thông tin cho học viên…"
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </label>
-                </section>
+                </details>
               )}
 
               <ConfirmDialog

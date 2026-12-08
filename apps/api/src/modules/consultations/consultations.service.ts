@@ -104,6 +104,7 @@ export class ConsultationsService implements OnModuleInit, OnModuleDestroy {
         Record<string, unknown>[]
       >`SELECT b.id,b."teacherId",b."learnerId",b."startsAt",b."endsAt",b.state,b."expiresAt",b.topic,b.version,b."linkRevision",b."replacesId",
         r."displayName",r.bio,r.specialties,r.number AS "profileNumber",w05b_visible_link(b,${u.id}::uuid) AS "joinUrl",
+        (SELECT l.state FROM w05b_links l WHERE l."bookingId"=b.id AND l.number=b."linkRevision" LIMIT 1) AS "linkState",
         CASE WHEN ${u.role}='INSTRUCTOR' THEN lu."fullName" ELSE NULL END AS "learnerName",
         CASE WHEN ${u.role}='INSTRUCTOR' THEN lu.email ELSE NULL END AS "learnerEmail",
         CASE WHEN EXISTS(SELECT 1 FROM w05b_links l WHERE l."bookingId"=b.id AND l.number=b."linkRevision" AND l.state='APPROVED' AND NOT w05b_link_clear(l.id)) THEN 'BLOCKED_CLASS_COLLISION' ELSE NULL END AS "linkBlockReason",
@@ -146,7 +147,7 @@ export class ConsultationsService implements OnModuleInit, OnModuleDestroy {
       const links =
         await tx.$queryRaw`SELECT l.id,l."bookingId",l.number,l.state,CASE WHEN w05b_link_clear(l.id) THEN l.url ELSE NULL END AS url,
         CASE WHEN w05b_link_clear(l.id) THEN l.reason ELSE NULL END AS reason,
-        CASE WHEN w05b_link_clear(l.id) THEN l."reviewReason" ELSE NULL END AS "reviewReason",b."teacherId",b."startsAt",
+        CASE WHEN w05b_link_clear(l.id) THEN l."reviewReason" ELSE NULL END AS "reviewReason",b."teacherId",b."startsAt",b.topic AS "bookingTopic",
         t."fullName" AS "teacherName",lr."fullName" AS "learnerName",
         w05b_link_clear(l.id) AS "linkClear",
         (l.state='PENDING' AND w05b_link_clear(l.id) AND w05b_permit(${u.id}::uuid,'consultation.link.approve',b."teacherId")) AS "canReview"

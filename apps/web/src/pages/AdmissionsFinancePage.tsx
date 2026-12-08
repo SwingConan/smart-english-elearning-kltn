@@ -1781,7 +1781,7 @@ function AdmissionDetail({ id }: { id: string }) {
                   }))
                 }
               >
-                <h2 className="text-xl font-bold">Học vụ xét duyệt độc lập</h2>
+                <h2 className="text-xl font-bold">Xét duyệt hồ sơ nhập học (Học vụ)</h2>
                 <label className="block">
                   Quyết định học vụ
                   <select name="decision" className={field}>

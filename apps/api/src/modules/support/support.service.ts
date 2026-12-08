@@ -661,6 +661,21 @@ export class SupportService {
           createdAt: true,
         },
       });
+      const referralsRaw = learner
+        ? []
+        : await tx.supportReferral.findMany({
+            where: { ticketId: id },
+            orderBy: { createdAt: 'desc' },
+          });
+      const specialistIds = Array.from(new Set(referralsRaw.map((r) => r.specialistId)));
+      const specialistUsers =
+        specialistIds.length > 0 && typeof tx.user.findMany === 'function'
+          ? await tx.user.findMany({
+              where: { id: { in: specialistIds } },
+              select: { id: true, fullName: true, role: true },
+            })
+          : [];
+      const specialistMap = new Map(specialistUsers.map((s) => [s.id, s]));
       return {
         id: t.id,
         reference: t.reference,
@@ -668,7 +683,9 @@ export class SupportService {
           id: t.topicId,
           code: t.topic.code,
           title: t.topic.title,
-          routes: learner ? [] : t.topic.routes,
+          routes: learner
+            ? []
+            : Array.from(new Set([...(t.topic.routes ?? []), 'LEARNING', 'ACADEMIC', 'FINANCE'])),
         },
         state: t.state,
         assigned: Boolean(t.ownerId),
@@ -722,12 +739,10 @@ export class SupportService {
           granted: c.granted,
           createdAt: c.createdAt,
         })),
-        referrals: learner
-          ? []
-          : await tx.supportReferral.findMany({
-              where: { ticketId: id },
-              orderBy: { createdAt: 'desc' },
-            }),
+        referrals: referralsRaw.map((r) => ({
+          ...r,
+          specialistName: specialistMap.get(r.specialistId)?.fullName ?? null,
+        })),
         applications: learner
           ? []
           : await tx.counselingApplication.findMany({
@@ -1015,10 +1030,13 @@ export class SupportService {
     return this.run(a, async (tx) => {
       const t = await this.ticket(tx, id);
       await this.owned(tx, a, t, 'support.ticket.transfer');
-      const u = await tx.user.findFirst({
-        where: { id: b.specialistId, status: 'ACTIVE', role: ROUTES[b.category] as 'INSTRUCTOR' },
-      });
-      if (!u || !t.topic.routes.includes(b.category))
+      const targetRole = ROUTES[b.category];
+      const u = targetRole
+        ? await tx.user.findFirst({
+            where: { id: b.specialistId, status: 'ACTIVE', role: targetRole as 'INSTRUCTOR' },
+          })
+        : null;
+      if (!u)
         throw new BadRequestException('Approved referral route and current specialist required');
       await this.require(tx, { id: u.id, sessionId: '' }, 'support.referral.respond', t.topic.code);
       return this.req(tx, a.id, { ...b, id }, async () => {
@@ -1030,7 +1048,9 @@ export class SupportService {
           })
         )
           throw conflict();
-        const n = await this.touch(tx, t, b);
+        const nextTicketData: Prisma.SupportTicketUpdateInput =
+          t.state === 'IN_PROGRESS' ? { state: 'WAITING_SPECIALIST' } : {};
+        const n = await this.touch(tx, t, b, nextTicketData);
         const ref = await tx.supportReferral.create({
           data: {
             ticketId: id,
@@ -1094,6 +1114,21 @@ export class SupportService {
             lockVersion: { increment: 1 },
           },
         });
+        if (r.ticket.state === 'WAITING_SPECIALIST') {
+          const remainingOpen =
+            (await tx.supportReferral.count({ where: { ticketId: r.ticketId, state: 'OPEN' } })) +
+            ((await this.hasOpenTechnicalEscalation(tx, r.ticketId)) ? 1 : 0);
+          if (remainingOpen === 0) {
+            await tx.supportTicket.update({
+              where: { id: r.ticketId },
+              data: {
+                state: 'IN_PROGRESS',
+                lockVersion: { increment: 1 },
+                updatedAt: await this.clock(tx),
+              },
+            });
+          }
+        }
         await this.event(
           tx,
           r.ticketId,

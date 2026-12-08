@@ -664,4 +664,22 @@ describe('W04B truthful workflow UI', () => {
       'Mã phiên bản đề: #4203e277f7896869',
     );
   });
+
+  it('internal assessment expired sitting hides raw ORIGINAL_NEXT_WINDOW_ELAPSED and offers retake link', async () => {
+    api.get.mockResolvedValue({
+      ...exam,
+      internalAssessment: true,
+      phase: 'BLOCKED_REVIEW',
+      deadline: null,
+      blockedReason: 'ORIGINAL_NEXT_WINDOW_ELAPSED',
+      groups: [],
+    });
+    page('/placement/sittings/a', <PlacementSittingPage />);
+    expect(await screen.findByText('Phiên làm bài trước đã hết thời gian')).toBeVisible();
+    expect(screen.queryByText('ORIGINAL_NEXT_WINDOW_ELAPSED')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Làm lượt kiểm tra đầu vào mới' })).toHaveAttribute(
+      'href',
+      '/placement',
+    );
+  });
 });

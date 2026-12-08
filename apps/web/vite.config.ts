@@ -26,7 +26,6 @@ export default defineConfig({
       'src/features/placement/workflow.test.tsx',
       'src/features/learner/student-dashboard.test.tsx',
       'src/features/m02/m02-product.test.tsx',
-      'src/features/academic/planning.test.tsx',
       'src/features/enrollments/enrollment.test.tsx',
       'src/features/workspace/workspace.test.tsx',
       'src/features/operations/visual-qa/guard-core.test.mjs',

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -177,7 +178,7 @@ export class AcademicService {
     return {
       data: data.map(({ classOfferings, ...p }) => ({
         ...p,
-        editable: p.createdById === user.id && !p.isPublished && classOfferings.length === 0,
+        editable: user.role === 'ACADEMIC_MANAGER' || (p.createdById === user.id && !p.isPublished && classOfferings.length === 0),
       })),
       meta: { total, page: q.page, limit: q.limit },
     };
@@ -188,17 +189,14 @@ export class AcademicService {
       select: programSelect,
     });
     if (!p) throw new NotFoundException('Program not found');
-    const blocked = await this.prisma.classOffering.count({
-      where: { courseId: id, OR: [{ status: { not: 'DRAFT' } }, { enrollments: { some: {} } }] },
-    });
     const { classOfferings, ...projection } = p;
     void classOfferings;
     return {
       ...projection,
-      editable: p.createdById === user.id && !p.isPublished && !blocked,
+      editable: user.role === 'ACADEMIC_MANAGER',
       minutesPerPeriod: MINUTES_PER_PERIOD,
       policyGate:
-        'Học vụ có thể thiết lập khung chương trình, lớp học, phòng học và công bố trực tiếp lên Catalog',
+        'Học vụ có thể thiết lập khung chương trình, học phí, lớp học, phòng học và công bố trực tiếp lên Catalog',
     };
   }
   async classes(user: PublicUser, q: AcademicQueryDto) {
@@ -298,6 +296,8 @@ export class AcademicService {
       lmsSectionsCount,
       minutesPerPeriod: MINUTES_PER_PERIOD,
       activeLearnerCount: c._count.enrollments,
+      canEditTuition:
+        user.role === 'ACADEMIC_MANAGER' && c.versionId === null && enrolled === 0,
       editable:
         user.role === 'ACADEMIC_MANAGER' &&
         c.course.createdById === user.id &&
@@ -397,12 +397,28 @@ export class AcademicService {
           },
         );
       } catch (e) {
+        if (e instanceof HttpException) throw e;
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034' && n < 2)
           continue;
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
-          throw new ConflictException('Program slug or class code already exists');
+          throw new ConflictException('Mã lớp hoặc đường dẫn chương trình đã tồn tại.');
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2034')
-          throw new ConflictException('Concurrent change; reload and retry');
+          throw new ConflictException('Dữ liệu vừa thay đổi đồng thời; vui lòng tải lại và thử lại.');
+        const detail = String(e) + JSON.stringify(e);
+        if (/OFFER_TERMS_IMMUTABLE/.test(detail)) {
+          throw new ConflictException(
+            'Điều khoản và học phí của lớp mở từ phiên bản đã phê duyệt là cố định, không thể chỉnh sửa.',
+          );
+        }
+        if (
+          /P2003|P2004|23P01|23514|23505|ExclusionConstraint|CheckConstraint|ACADEMIC_|ROOM_|SESSION_|ASSIGNMENT_/.test(
+            detail,
+          )
+        ) {
+          throw new ConflictException(
+            'Không thể lưu do xung đột phòng học, lịch giảng viên hoặc quy tắc phê duyệt học vụ. Vui lòng kiểm tra lại cấu hình.',
+          );
+        }
         throw e;
       }
     throw new ConflictException('Retry required');
@@ -418,19 +434,12 @@ export class AcademicService {
     >`SELECT (EXTRACT(EPOCH FROM clock_timestamp())*1000)::double precision AS ms`;
     return new Date(Math.max(clock.ms, current.getTime() + 1));
   }
-  private async ownProgram(tx: Tx, actor: AuthorityActor, id: string) {
-    const p = await tx.course.findUnique({ where: { id } });
-    if (!p || p.createdById !== actor.id) throw new NotFoundException('Owned program not found');
-    return p;
-  }
-  private async draft(tx: Tx, actor: AuthorityActor, id: string) {
+  private async draft(tx: Tx, _actor: AuthorityActor, id: string) {
     await tx.$queryRaw`SELECT id FROM class_offerings WHERE id=${id}::uuid FOR UPDATE`;
     const c = await tx.classOffering.findUnique({
       where: { id },
-      include: { course: { select: { createdById: true } } },
     });
-    if (!c || c.course.createdById !== actor.id)
-      throw new NotFoundException('Owned class not found');
+    if (!c) throw new NotFoundException('Class not found');
     if (c.status !== 'DRAFT' || (await tx.enrollment.count({ where: { classOfferingId: id } })))
       throw new ConflictException({
         code: 'W02_POLICY_GATE',
@@ -442,6 +451,12 @@ export class AcademicService {
   }
   createProgram(actor: AuthorityActor, input: DraftProgramDto) {
     return this.write(actor, 'W02_PROGRAM_CREATE', 'NEW', input.reason, async (tx) => {
+      if (input.defaultPricingType !== undefined && input.defaultTuitionFeeVnd !== undefined) {
+        this.prices({
+          pricingType: input.defaultPricingType,
+          tuitionFeeVnd: input.defaultTuitionFeeVnd,
+        });
+      }
       const p = await tx.course.create({
         data: {
           title: input.title,
@@ -452,7 +467,10 @@ export class AcademicService {
           defaultSessionsCount: input.defaultSessionsCount ?? null,
           defaultPeriodsPerSession: input.defaultPeriodsPerSession ?? null,
           defaultPricingType: input.defaultPricingType ?? null,
-          defaultTuitionFeeVnd: input.defaultTuitionFeeVnd ?? null,
+          defaultTuitionFeeVnd:
+            input.defaultPricingType === 'FREE'
+              ? 0
+              : (input.defaultTuitionFeeVnd ?? null),
           slug: (slugify(input.title) || 'program') + '-' + randomUUID().slice(0, 8),
           createdById: actor.id,
           isPublished: false,
@@ -465,19 +483,15 @@ export class AcademicService {
   updateProgram(actor: AuthorityActor, id: string, input: UpdateDraftProgramDto) {
     return this.write(actor, 'W02_PROGRAM_UPDATE', id, input.reason, async (tx) => {
       await tx.$queryRaw`SELECT id FROM courses WHERE id=${id}::uuid FOR UPDATE`;
-      const p = await this.ownProgram(tx, actor, id);
-      if (
-        p.isPublished ||
-        (await tx.classOffering.count({
-          where: {
-            courseId: id,
-            OR: [{ status: { not: 'DRAFT' } }, { enrollments: { some: {} } }],
-          },
-        }))
-      )
-        throw new ConflictException(
-          'Published/historical program standards are read-only pending OD03',
-        );
+      const p = await tx.course.findUnique({ where: { id } });
+      if (!p) throw new NotFoundException('Program not found');
+      if (input.defaultPricingType !== undefined && input.defaultTuitionFeeVnd !== undefined) {
+        this.prices({
+          pricingType: input.defaultPricingType,
+          tuitionFeeVnd:
+            input.defaultPricingType === 'FREE' ? 0 : input.defaultTuitionFeeVnd,
+        });
+      }
       const updatedAt = await this.version(tx, input.expectedUpdatedAt, p.updatedAt);
       return tx.course.update({
         where: { id },
@@ -496,11 +510,16 @@ export class AcademicService {
             ? { defaultPeriodsPerSession: input.defaultPeriodsPerSession }
             : {}),
           ...(input.defaultPricingType !== undefined
-            ? { defaultPricingType: input.defaultPricingType }
-            : {}),
-          ...(input.defaultTuitionFeeVnd !== undefined
-            ? { defaultTuitionFeeVnd: input.defaultTuitionFeeVnd }
-            : {}),
+            ? {
+                defaultPricingType: input.defaultPricingType,
+                defaultTuitionFeeVnd:
+                  input.defaultPricingType === 'FREE'
+                    ? 0
+                    : (input.defaultTuitionFeeVnd ?? p.defaultTuitionFeeVnd),
+              }
+            : input.defaultTuitionFeeVnd !== undefined
+              ? { defaultTuitionFeeVnd: input.defaultTuitionFeeVnd }
+              : {}),
           updatedAt,
         },
         select: programSelect,
@@ -698,53 +717,76 @@ export class AcademicService {
       }),
     ]);
     if (modules.length === 0) return { createdCount: 0, totalSections: existing.length };
-    if (typeof (tx as any).$executeRawUnsafe === 'function') {
-      await (tx as any).$executeRawUnsafe(
-        `SELECT set_config('app.academic_lms_actor', $1, true)`,
-        actorId,
-      );
-    }
     const existingTitles = new Set(existing.map((s) => s.title.trim().toLowerCase()));
+    const missingModules = modules.filter((m) => !existingTitles.has(m.title.trim().toLowerCase()));
+    if (missingModules.length === 0) {
+      return { createdCount: 0, totalSections: existing.length };
+    }
+    const execRaw = (tx as { $executeRawUnsafe?: (sql: string) => Promise<unknown> })
+      .$executeRawUnsafe;
+    if (execRaw) {
+      await execRaw.call(tx, 'SAVEPOINT sp_lms_sections');
+    }
     let nextOrder = existing.length ? Math.max(...existing.map((s) => s.orderIndex)) + 1 : 0;
     let createdCount = 0;
-    for (const mod of modules) {
-      if (existingTitles.has(mod.title.trim().toLowerCase())) continue;
-      const lessonLines = mod.lessons.map((l, idx) => `${idx + 1}. ${l.title}`).join('\n');
-      const introParts = [mod.description?.trim(), lessonLines ? `Nội dung bài học:\n${lessonLines}` : ''].filter(Boolean);
-      const section = await tx.classSection.create({
-        data: {
-          classOfferingId,
-          title: mod.title.slice(0, 250),
-          introduction: introParts.join('\n\n'),
-          orderIndex: nextOrder++,
-          lockVersion: 0,
-          revisionNumber: 0,
-          createdById: actorId,
-          updatedById: actorId,
-        },
-      });
-      const rev = await tx.classSectionRevision.create({
-        data: {
-          sectionId: section.id,
-          number: 1,
-          title: section.title,
-          introduction: section.introduction,
-          sourceLockVersion: 0,
-          publishedById: actorId,
-        },
-      });
-      await tx.classSection.update({
-        where: { id: section.id },
-        data: {
-          publishedRevisionId: rev.id,
-          revisionNumber: 1,
-          lockVersion: 1,
-          updatedById: actorId,
-        },
-      });
-      createdCount += 1;
+    try {
+      for (const mod of missingModules) {
+        const lessonLines = mod.lessons.map((l, idx) => `${idx + 1}. ${l.title}`).join('\n');
+        const introParts = [
+          mod.description?.trim(),
+          lessonLines ? `Nội dung bài học:\n${lessonLines}` : '',
+        ].filter(Boolean);
+        const section = await tx.classSection.create({
+          data: {
+            classOfferingId,
+            title: mod.title.slice(0, 250),
+            introduction: introParts.join('\n\n'),
+            orderIndex: nextOrder++,
+            lockVersion: 0,
+            revisionNumber: 0,
+            createdById: actorId,
+            updatedById: actorId,
+          },
+        });
+        const rev = await tx.classSectionRevision.create({
+          data: {
+            sectionId: section.id,
+            number: 1,
+            title: section.title,
+            introduction: section.introduction,
+            sourceLockVersion: 0,
+            publishedById: actorId,
+          },
+        });
+        await tx.classSection.update({
+          where: { id: section.id },
+          data: {
+            publishedRevisionId: rev.id,
+            revisionNumber: 1,
+            lockVersion: 1,
+            updatedById: actorId,
+          },
+        });
+        createdCount += 1;
+      }
+      if (execRaw) {
+        await execRaw.call(tx, 'RELEASE SAVEPOINT sp_lms_sections');
+      }
+      return { createdCount, totalSections: existing.length + createdCount };
+    } catch (err) {
+      if (execRaw) {
+        await execRaw.call(tx, 'ROLLBACK TO SAVEPOINT sp_lms_sections');
+      }
+      const detail = String(err);
+      if (/W03_AUTH_REQUIRED|W03_TEACHER_SCOPE_DENIED|W03_ACTOR_MISMATCH/.test(detail)) {
+        return {
+          createdCount: 0,
+          totalSections: existing.length,
+          deferredToInstructor: true,
+        };
+      }
+      throw err;
     }
-    return { createdCount, totalSections: existing.length + createdCount };
   }
 
   private async syncClassInstructorAssignment(
@@ -752,7 +794,7 @@ export class AcademicService {
     actorId: string,
     classOfferingId: string,
     instructorId: string,
-    classStart: Date | null,
+    _classStart: Date | null,
     classEnd: Date | null,
     reason: string,
   ) {
@@ -763,49 +805,104 @@ export class AcademicService {
     if (!instructor || instructor.role !== 'INSTRUCTOR' || instructor.status !== 'ACTIVE') {
       throw new BadRequestException('Giảng viên được phân công không hợp lệ hoặc đang khóa');
     }
-    const now = new Date();
-    const effectiveFrom = classStart && classStart < now ? classStart : now;
-    const defaultEnd = new Date(effectiveFrom.getTime() + 180 * 24 * 60 * 60 * 1000);
-    const effectiveTo = classEnd && classEnd > effectiveFrom ? classEnd : defaultEnd;
-    const existing = await tx.classInstructorAssignment.findMany({
-      where: { classOfferingId, state: 'PUBLISHED' },
-      orderBy: { createdAt: 'desc' },
-    });
-    const currentSame = existing.find((a) => a.instructorId === instructorId);
+    const allAssignments = tx.classInstructorAssignment?.findMany
+      ? await tx.classInstructorAssignment.findMany({
+          where: { classOfferingId },
+          orderBy: { createdAt: 'desc' },
+        })
+      : [];
+    // When the class has not entered the V2 assignment ledger yet, class_offerings.instructorId
+    // already provides full legacyInstructorClassScope authority without mutating frozen ledger rows.
+    if (allAssignments.length === 0) {
+      return null;
+    }
+    const currentSame = allAssignments.find(
+      (a) => a.state === 'PUBLISHED' && a.instructorId === instructorId,
+    );
     if (currentSame) {
-      await tx.classInstructorAssignment.update({
-        where: { id: currentSame.id },
-        data: {
-          effectiveFrom,
-          effectiveTo,
-          reservedUntil: effectiveTo,
-        },
-      });
       return currentSame.id;
     }
-    if (existing.length > 0) {
-      await tx.classInstructorAssignment.updateMany({
-        where: { id: { in: existing.map((a) => a.id) } },
-        data: { state: 'SUPERSEDED', reservedUntil: now },
-      });
+    const cls = await tx.classOffering.findUnique({
+      where: { id: classOfferingId },
+      select: { course: { select: { createdById: true } } },
+    });
+    const isOwner = !cls?.course?.createdById || cls.course.createdById === actorId;
+    const canApproveSchedule =
+      typeof this.authority.permits === 'function'
+        ? await this.authority.permits(
+            actorId,
+            'academic.schedule.approve',
+            { type: 'CLASS', id: classOfferingId },
+            tx,
+          )
+        : false;
+    if (!isOwner || !canApproveSchedule) {
+      throw new ConflictException(
+        'Lớp học này đang áp dụng phân công giảng viên đã phê duyệt chính thức. Để đổi sang giảng viên khác, vui lòng tạo đề xuất phân công thay thế tại trang TKB & Phòng học.',
+      );
     }
-    const created = await tx.classInstructorAssignment.create({
+    const [clock] = await tx.$queryRaw<
+      { ms: number }[]
+    >`SELECT (EXTRACT(EPOCH FROM clock_timestamp())*1000)::double precision AS ms`;
+    const dbNow = new Date(clock?.ms ?? Date.now());
+    const effectiveFrom = new Date(dbNow.getTime() + 2000);
+    const defaultEnd = new Date(effectiveFrom.getTime() + 180 * 24 * 60 * 60 * 1000);
+    const effectiveTo =
+      classEnd && classEnd.getTime() + 14 * 86400000 > effectiveFrom.getTime()
+        ? new Date(classEnd.getTime() + 14 * 86400000)
+        : defaultEnd;
+    const priorPublished = allAssignments.find(
+      (a) =>
+        a.state === 'PUBLISHED' &&
+        a.effectiveFrom <= effectiveFrom &&
+        a.reservedUntil >= effectiveFrom,
+    );
+    const cleanReason = reason.slice(0, 500) || 'Học vụ phân công giảng viên phụ trách lớp';
+    const draftAssign = await tx.classInstructorAssignment.create({
       data: {
         classOfferingId,
         instructorId,
+        replacesId: priorPublished?.id ?? null,
         effectiveFrom,
         effectiveTo,
         reservedUntil: effectiveTo,
-        state: 'PUBLISHED',
+        state: 'DRAFT',
         proposedBy: actorId,
-        approvedBy: actorId,
-        eligibilityConfirmed: true,
-        reason: reason.slice(0, 500) || 'Học vụ phân công giảng viên phụ trách lớp',
-        submittedAt: now,
-        approvedAt: now,
+        eligibilityConfirmed: false,
+        reason: cleanReason,
+        lockVersion: 0,
       },
     });
-    return created.id;
+    await tx.classInstructorAssignment.update({
+      where: { id: draftAssign.id },
+      data: {
+        state: 'PENDING_APPROVAL',
+        submittedAt: dbNow,
+        lockVersion: 1,
+      },
+    });
+    if (priorPublished) {
+      await tx.classInstructorAssignment.update({
+        where: { id: priorPublished.id },
+        data: {
+          state: 'SUPERSEDED',
+          reservedUntil: effectiveFrom,
+          lockVersion: { increment: 1 },
+        },
+      });
+    }
+    await tx.classInstructorAssignment.update({
+      where: { id: draftAssign.id },
+      data: {
+        state: 'PUBLISHED',
+        approvedBy: actorId,
+        approvedAt: dbNow,
+        eligibilityConfirmed: true,
+        decisionReason: cleanReason,
+        lockVersion: 2,
+      },
+    });
+    return draftAssign.id;
   }
 
   saveCurriculum(actor: AuthorityActor, id: string, input: SaveCourseCurriculumDto) {
@@ -962,8 +1059,29 @@ export class AcademicService {
       });
       if (!existing) throw new NotFoundException('Class not found');
       const nextPricingType = input.pricingType ?? existing.pricingType;
-      const nextFee = input.tuitionFeeVnd ?? existing.tuitionFeeVnd ?? 0;
-      this.prices({ pricingType: nextPricingType, tuitionFeeVnd: nextFee });
+      const nextFee =
+        input.pricingType === 'FREE'
+          ? 0
+          : (input.tuitionFeeVnd ?? existing.tuitionFeeVnd ?? 0);
+      const tuitionChanged =
+        (input.pricingType !== undefined && input.pricingType !== existing.pricingType) ||
+        (input.tuitionFeeVnd !== undefined && nextFee !== existing.tuitionFeeVnd);
+      if (tuitionChanged) {
+        if (existing.versionId) {
+          throw new ConflictException(
+            'Học phí của lớp gắn phiên bản lưu trữ cũ là cố định, không thể chỉnh sửa.',
+          );
+        }
+        const enrolledCount = tx.enrollment?.count
+          ? await tx.enrollment.count({ where: { classOfferingId: id } })
+          : 0;
+        if (enrolledCount > 0) {
+          throw new ConflictException(
+            'Lớp đã có học viên ghi danh nên không thể thay đổi mức học phí.',
+          );
+        }
+        this.prices({ pricingType: nextPricingType, tuitionFeeVnd: nextFee });
+      }
       const nextClassStart =
         input.classStart !== undefined
           ? input.classStart
@@ -1145,7 +1263,6 @@ export class AcademicService {
     sessionNumber: number;
     actorId: string;
     reason: string;
-    now: Date;
   }): Prisma.TeachingSessionUncheckedCreateInput {
     return {
       id: randomUUID(),
@@ -1157,18 +1274,15 @@ export class AcademicService {
       endsAt: params.endsAt,
       timezone: 'Asia/Ho_Chi_Minh',
       modality: params.modality,
-      roomId: params.roomId,
+      roomId: params.modality === 'ONLINE' ? null : params.roomId,
       instructorId: params.instructorId,
       assignmentId: params.assignmentId,
       ...(params.sourceTemplateId !== undefined ? { sourceTemplateId: params.sourceTemplateId } : {}),
       generationKey: `roadmap-${params.classOfferingId}-${params.sessionNumber}-${randomUUID().slice(0, 8)}`,
-      state: 'PUBLISHED',
+      state: 'DRAFT',
       intent: 'PUBLISH',
       proposedBy: params.actorId,
-      approvedBy: params.actorId,
       reason: params.reason,
-      submittedAt: params.now,
-      approvedAt: params.now,
     };
   }
 
@@ -1356,6 +1470,18 @@ export class AcademicService {
         throw new BadRequestException('Không khớp được buổi học nào từ lịch tuần và ngày khai giảng');
       }
 
+      const courseOwnerId =
+        (cls.course as { createdById?: string }).createdById ??
+        (
+          await tx.course.findUnique({
+            where: { id: cls.courseId },
+            select: { createdById: true },
+          })
+        )?.createdById;
+      const canSyncSessions = Boolean(
+        input.syncTeachingSessions && (!courseOwnerId || courseOwnerId === actor.id),
+      );
+
       await tx.classRoadmapItem.deleteMany({ where: { classOfferingId: id } });
       const latestAssign = cls.instructorId
         ? await tx.classInstructorAssignment.findFirst({
@@ -1364,68 +1490,63 @@ export class AcademicService {
           })
         : null;
 
-      if (input.syncTeachingSessions) {
-        const oldSessions = await tx.teachingSession.findMany({
-          where: { classOfferingId: id, generationKey: { startsWith: `roadmap-${id}-` } },
-          select: { id: true },
-        });
-        const oldSessionIds = oldSessions.map((s) => s.id);
-        if (oldSessionIds.length > 0) {
-          const attCount = await tx.w06Window.count({
-            where: { sessionId: { in: oldSessionIds } },
-          });
-          const extraRefCount =
-            (tx.w06Exception?.count
-              ? await tx.w06Exception.count({
-                  where: {
-                    OR: [
-                      { sessionId: { in: oldSessionIds } },
-                      { routedSessionId: { in: oldSessionIds } },
-                    ],
-                  },
-                })
-              : 0) +
-            (tx.w06Meet?.count
-              ? await tx.w06Meet.count({ where: { sessionId: { in: oldSessionIds } } })
-              : 0);
-          if (attCount === 0 && extraRefCount === 0) {
-            if (tx.academicNotificationIntent?.deleteMany) {
-              await tx.academicNotificationIntent.deleteMany({
-                where: { sessionId: { in: oldSessionIds } },
-              });
-            }
-            await tx.teachingSession.deleteMany({ where: { id: { in: oldSessionIds } } });
-          } else {
-            await tx.teachingSession.updateMany({
-              where: { id: { in: oldSessionIds }, state: 'PUBLISHED' },
-              data: { state: 'SUPERSEDED' },
-            });
-          }
-        }
-      }
+      const reusableDrafts = canSyncSessions
+        ? await tx.teachingSession.findMany({
+            where: {
+              classOfferingId: id,
+              state: 'DRAFT',
+              proposedBy: actor.id,
+              generationKey: { startsWith: `roadmap-${id}-` },
+            },
+            orderBy: { createdAt: 'asc' },
+            select: { id: true },
+          })
+        : [];
 
-      const now = new Date();
-      for (const row of generated) {
+      for (let i = 0; i < generated.length; i++) {
+        const row = generated[i];
         const itemId = randomUUID();
         let teachingSessionId: string | null = null;
-        if (input.syncTeachingSessions) {
-          const ts = await tx.teachingSession.create({
-            data: this.buildRoadmapTeachingSessionData({
-              classOfferingId: id,
-              startsAt: this.vnWallClockToDate(row.sessionDate, row.startTime),
-              endsAt: this.vnWallClockToDate(row.sessionDate, row.endTime),
-              modality: row.modality,
-              roomId: row.roomId,
-              instructorId: cls.instructorId ?? null,
-              assignmentId: latestAssign?.id ?? null,
-              sourceTemplateId: row.sourceSlotId,
-              sessionNumber: row.sessionNumber,
-              actorId: actor.id,
-              reason: `Sinh từ bản đồ lớp ${cls.code} - Buổi ${row.sessionNumber}`,
-              now,
-            }),
-          });
-          teachingSessionId = ts.id;
+        if (canSyncSessions) {
+          const startsAt = this.vnWallClockToDate(row.sessionDate, row.startTime);
+          const endsAt = this.vnWallClockToDate(row.sessionDate, row.endTime);
+          const safeRoomId = row.modality === 'ONLINE' ? null : row.roomId;
+          const sessionReason = `Sinh từ bản đồ lớp ${cls.code} - Buổi ${row.sessionNumber}`;
+          const existingDraft = reusableDrafts[i];
+          if (existingDraft && typeof tx.teachingSession.update === 'function') {
+            await tx.teachingSession.update({
+              where: { id: existingDraft.id },
+              data: {
+                startsAt,
+                endsAt,
+                modality: row.modality,
+                roomId: safeRoomId,
+                instructorId: cls.instructorId ?? null,
+                assignmentId: latestAssign?.id ?? null,
+                sourceTemplateId: row.sourceSlotId,
+                reason: sessionReason,
+                lockVersion: { increment: 1 },
+              },
+            });
+            teachingSessionId = existingDraft.id;
+          } else {
+            const ts = await tx.teachingSession.create({
+              data: this.buildRoadmapTeachingSessionData({
+                classOfferingId: id,
+                startsAt,
+                endsAt,
+                modality: row.modality,
+                roomId: safeRoomId,
+                instructorId: cls.instructorId ?? null,
+                assignmentId: latestAssign?.id ?? null,
+                sourceTemplateId: row.sourceSlotId,
+                sessionNumber: row.sessionNumber,
+                actorId: actor.id,
+                reason: sessionReason,
+              }),
+            });
+            teachingSessionId = ts.id;
+          }
         }
         await tx.classRoadmapItem.create({
           data: {
@@ -1503,34 +1624,49 @@ export class AcademicService {
           })
         : null;
 
+      const courseOwnerId = cls.courseId
+        ? (
+            await tx.course.findUnique({
+              where: { id: cls.courseId },
+              select: { createdById: true },
+            })
+          )?.createdById
+        : undefined;
+      const canSyncSessions = Boolean(
+        input.syncTeachingSessions && (!courseOwnerId || courseOwnerId === actor.id),
+      );
+
       await tx.classRoadmapItem.deleteMany({ where: { classOfferingId: id } });
-      const now = new Date();
       for (let idx = 0; idx < input.items.length; idx++) {
         const item = input.items[idx];
         const ymd = item.sessionDate.slice(0, 10);
-        const room = item.roomId ? roomMap.get(item.roomId) : undefined;
+        const safeRoomId = item.modality === 'ONLINE' ? null : (item.roomId ?? null);
+        const room = safeRoomId ? roomMap.get(safeRoomId) : undefined;
         const resolvedLocation =
           item.locationText?.trim() ||
           (room ? `${room.code} — ${room.name} (${room.location})` : null);
         let teachingSessionId = item.teachingSessionId ?? null;
-        if (input.syncTeachingSessions) {
+        if (canSyncSessions) {
           const startsAt = this.vnWallClockToDate(ymd, item.startTime);
           const endsAt = this.vnWallClockToDate(ymd, item.endTime);
           if (teachingSessionId) {
             const existsTs = await tx.teachingSession.findFirst({
               where: { id: teachingSessionId, classOfferingId: id },
-              select: { id: true },
+              select: { id: true, state: true, proposedBy: true },
             });
             if (existsTs) {
-              await tx.teachingSession.update({
-                where: { id: teachingSessionId },
-                data: {
-                  startsAt,
-                  endsAt,
-                  modality: item.modality,
-                  roomId: item.roomId ?? null,
-                },
-              });
+              if (existsTs.state === 'DRAFT' && existsTs.proposedBy === actor.id) {
+                await tx.teachingSession.update({
+                  where: { id: teachingSessionId },
+                  data: {
+                    startsAt,
+                    endsAt,
+                    modality: item.modality,
+                    roomId: safeRoomId,
+                    lockVersion: { increment: 1 },
+                  },
+                });
+              }
             } else {
               teachingSessionId = null;
             }
@@ -1542,13 +1678,12 @@ export class AcademicService {
                 startsAt,
                 endsAt,
                 modality: item.modality,
-                roomId: item.roomId ?? null,
+                roomId: safeRoomId,
                 instructorId: cls.instructorId ?? null,
                 assignmentId: latestAssign?.id ?? null,
                 sessionNumber: item.sessionNumber,
                 actorId: actor.id,
                 reason: `Đồng bộ bản đồ lớp ${cls.code} - Buổi ${item.sessionNumber}`,
-                now,
               }),
             });
             teachingSessionId = createdTs.id;
@@ -1564,7 +1699,7 @@ export class AcademicService {
             endTime: item.endTime,
             periods: item.periods,
             modality: item.modality,
-            roomId: item.roomId ?? null,
+            roomId: safeRoomId,
             locationText: resolvedLocation,
             meetingUrl: item.meetingUrl?.trim() || null,
             topicTitle: item.topicTitle.trim(),

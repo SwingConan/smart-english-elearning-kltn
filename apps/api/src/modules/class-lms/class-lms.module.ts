@@ -11,6 +11,8 @@ import { ClassDashboardService } from './class-dashboard.service';
 import { ClassProgressService } from './class-progress.service';
 import { LmsLocalController } from './lms-local.controller';
 import { LmsLocalService } from './lms-local.service';
+import { ClassChatController } from './class-chat.controller';
+import { ClassChatService } from './class-chat.service';
 import {
   LearningResourceStorage,
   LocalLearningResourceStorage,
@@ -23,8 +25,9 @@ import {
     AssignmentController,
     AssignmentGradingController,
     LmsLocalController,
+    ClassChatController,
   ],
-  exports: [ClassLmsService, LmsLocalService],
+  exports: [ClassLmsService, LmsLocalService, ClassChatService],
   providers: [
     ClassProgressService,
     ClassQuizService,
@@ -33,6 +36,7 @@ import {
     ClassLmsService,
     ClassDashboardService,
     LmsLocalService,
+    ClassChatService,
     LocalLearningResourceStorage,
     { provide: LearningResourceStorage, useExisting: LocalLearningResourceStorage },
   ],

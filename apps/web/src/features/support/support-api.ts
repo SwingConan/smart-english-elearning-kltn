@@ -48,10 +48,13 @@ export type Application = {
 export type Referral = {
   id: string;
   category: string;
+  topic?: string;
   summary: string;
   state: string;
   response: string | null;
   specialistId?: string;
+  specialistName?: string | null;
+  createdAt?: string;
   lockVersion: number;
 };
 export type TechnicalEscalation = {

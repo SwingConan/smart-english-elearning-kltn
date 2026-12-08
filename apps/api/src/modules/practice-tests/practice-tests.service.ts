@@ -49,6 +49,146 @@ export interface PracticeResultSummary {
   partBreakdown: PartBreakdownItem[];
 }
 
+export interface PracticePartDirections {
+  part: 1 | 2 | 3 | 4;
+  title: string;
+  subtitle: string;
+  directionsEn: string;
+  directionsVi: string;
+  exampleNote?: string;
+  audioUrl: string;
+  audioStartSec: number;
+  audioEndSec: number;
+}
+
+interface AudioTrimBounds {
+  audioStartSec?: number;
+  audioEndSec?: number;
+}
+
+const QUESTION_AUDIO_TRIMS: Record<string, AudioTrimBounds> = {
+  'test-1/audio/g001_q001-001.mp3': { audioStartSec: 99.5 },
+  'test-1/audio/g006_q006-006.mp3': { audioEndSec: 27.5 },
+  'test-1/audio/g031_q031-031.mp3': { audioEndSec: 19.8 },
+  'test-1/audio/g044_q068-070.mp3': { audioEndSec: 83.5 },
+  'test-5/audio/g032_q032-034.m4a': { audioStartSec: 30.2 },
+  'test-5/audio/g045_q071-073.m4a': { audioStartSec: 28.0 },
+};
+
+const PART_DIRECTIONS_COPY: Record<
+  1 | 2 | 3 | 4,
+  Omit<PracticePartDirections, 'audioUrl' | 'audioStartSec' | 'audioEndSec'>
+> = {
+  1: {
+    part: 1,
+    title: 'Part 1 · Photographs (Mô tả tranh)',
+    subtitle: 'Hướng dẫn làm bài Câu 1–6',
+    directionsEn:
+      'For each question in this part, you will hear four statements about a picture in your test book. When you hear the statements, you must select the one statement that best describes what you see in the picture. The statements will not be printed in your test book and will be spoken only one time.',
+    directionsVi:
+      'Với mỗi câu hỏi từ Câu 1 đến Câu 6, bạn sẽ nghe 4 câu mô tả (A), (B), (C), (D) về bức ảnh trên màn hình và chọn 1 đáp án mô tả đúng nhất. Các phương án không in sẵn văn bản và chỉ phát duy nhất 1 lần. Hình ảnh câu hỏi thật sẽ chỉ xuất hiện sau khi băng đọc xong phần hướng dẫn này.',
+    exampleNote:
+      'Ví dụ minh họa trong băng hướng dẫn: Nghe 4 câu (A), (B), (C), (D) — câu (C) "They\'re sitting at a table." mô tả đúng nhất bức ảnh mẫu nên chọn đáp án (C).',
+  },
+  2: {
+    part: 2,
+    title: 'Part 2 · Question-Response (Hỏi – Đáp)',
+    subtitle: 'Hướng dẫn làm bài Câu 7–31',
+    directionsEn:
+      'You will hear a question or statement and three responses spoken in English. They will not be printed in your test book and will be spoken only one time. Select the best response to the question or statement.',
+    directionsVi:
+      'Từ Câu 7 đến Câu 31, bạn sẽ nghe 1 câu hỏi hoặc câu nói ngắn cùng 3 lời hồi đáp (A), (B), (C). Toàn bộ câu hỏi và đáp án không hiển thị chữ trên màn hình và chỉ được đọc 1 lần duy nhất.',
+  },
+  3: {
+    part: 3,
+    title: 'Part 3 · Conversations (Hội thoại ngắn)',
+    subtitle: 'Hướng dẫn làm bài Câu 32–70',
+    directionsEn:
+      'You will hear some conversations between two or more people. You will be asked to answer three questions about what the speakers say in each conversation. Select the best response to each question. The conversations will not be printed in your test book and will be spoken only one time.',
+    directionsVi:
+      'Từ Câu 32 đến Câu 70, bạn sẽ nghe các đoạn hội thoại giữa 2 hoặc 3 người. Mỗi đoạn hội thoại tương ứng với một nhóm 3 câu hỏi trắc nghiệm (có thể kèm bảng biểu hoặc sơ đồ). Băng chỉ phát 1 lần duy nhất.',
+  },
+  4: {
+    part: 4,
+    title: 'Part 4 · Talks (Bài nói ngắn)',
+    subtitle: 'Hướng dẫn làm bài Câu 71–100',
+    directionsEn:
+      'You will hear some talks given by a single speaker. You will be asked to answer three questions about what the speaker says in each talk. Select the best response to each question. The talks will not be printed in your test book and will be spoken only one time.',
+    directionsVi:
+      'Từ Câu 71 đến Câu 100, bạn sẽ nghe các bài nói ngắn độc thoại (thông báo, tin nhắn thoại, bản tin, thuyết trình...). Mỗi bài nói đi kèm 3 câu hỏi trắc nghiệm và chỉ phát 1 lần duy nhất.',
+  },
+};
+
+const DEFAULT_PART_DIRECTIONS_AUDIO: Record<
+  1 | 2 | 3 | 4,
+  { storageKey: string; audioStartSec: number; audioEndSec: number }
+> = {
+  1: {
+    storageKey: 'test-1/audio/g001_q001-001.mp3',
+    audioStartSec: 0,
+    audioEndSec: 99.5,
+  },
+  2: {
+    storageKey: 'test-1/audio/g006_q006-006.mp3',
+    audioStartSec: 28.2,
+    audioEndSec: 63.0,
+  },
+  3: {
+    storageKey: 'test-1/audio/g031_q031-031.mp3',
+    audioStartSec: 20.5,
+    audioEndSec: 50.78,
+  },
+  4: {
+    storageKey: 'test-1/audio/g044_q068-070.mp3',
+    audioStartSec: 84.8,
+    audioEndSec: 113.74,
+  },
+};
+
+export function resolveListeningGroupAudioMetadata(
+  storageKey: string | null | undefined,
+  part: number,
+  isFirstGroupOfPart: boolean,
+): {
+  audioStartSec: number | null;
+  audioEndSec: number | null;
+  partDirections: PracticePartDirections | null;
+} {
+  const cleanKey = storageKey ? storageKey.replace(/^\/+/, '') : '';
+  const trim = cleanKey ? QUESTION_AUDIO_TRIMS[cleanKey] : undefined;
+
+  let partDirections: PracticePartDirections | null = null;
+  if (isFirstGroupOfPart && (part === 1 || part === 2 || part === 3 || part === 4)) {
+    const copy = PART_DIRECTIONS_COPY[part];
+    let dirAudio = DEFAULT_PART_DIRECTIONS_AUDIO[part];
+    if (part === 3 && cleanKey === 'test-5/audio/g032_q032-034.m4a') {
+      dirAudio = {
+        storageKey: 'test-5/audio/g032_q032-034.m4a',
+        audioStartSec: 0,
+        audioEndSec: 30.2,
+      };
+    } else if (part === 4 && cleanKey === 'test-5/audio/g045_q071-073.m4a') {
+      dirAudio = {
+        storageKey: 'test-5/audio/g045_q071-073.m4a',
+        audioStartSec: 0,
+        audioEndSec: 28.0,
+      };
+    }
+    partDirections = {
+      ...copy,
+      audioUrl: mediaUrlForKey(dirAudio.storageKey)!,
+      audioStartSec: dirAudio.audioStartSec,
+      audioEndSec: dirAudio.audioEndSec,
+    };
+  }
+
+  return {
+    audioStartSec: trim?.audioStartSec ?? null,
+    audioEndSec: trim?.audioEndSec ?? null,
+    partDirections,
+  };
+}
+
 const READING_DURATION_SECONDS = 75 * 60;
 const PRACTICE_MEDIA_ROOT = resolvePracticeMediaRoot();
 
@@ -360,37 +500,52 @@ export class PracticeTestsService {
         readingRemainingSeconds,
         markedQuestionIds: state.markedQuestionIds,
       },
-      groups: attempt.test.questionGroups.map((g, gIdx) => {
-        const part = parsePartNumber(g.taskCode, g.skill, g.orderIndex);
-        return {
-          id: g.id,
-          groupIndex: gIdx,
-          part,
-          skill: g.skill,
-          taskCode: g.taskCode,
-          title: g.title,
-          instructions: g.instructions,
-          audioUrl: mediaUrlForKey(g.audioUrl),
-          images: g.stimuli
-            .filter((s) => s.type === 'IMAGE' && s.storageKey)
-            .map((s) => ({
-              id: s.id,
-              url: mediaUrlForKey(s.storageKey)!,
-              altText: s.altText ?? g.title ?? 'Hình ảnh đề thi TOEIC',
+      groups: (() => {
+        const seenListeningParts = new Set<number>();
+        return attempt.test.questionGroups.map((g, gIdx) => {
+          const part = parsePartNumber(g.taskCode, g.skill, g.orderIndex);
+          const isFirstGroupOfPart =
+            g.skill === ToeicSkill.LISTENING && !seenListeningParts.has(part);
+          if (g.skill === ToeicSkill.LISTENING) {
+            seenListeningParts.add(part);
+          }
+          const audioMeta =
+            g.skill === ToeicSkill.LISTENING
+              ? resolveListeningGroupAudioMetadata(g.audioUrl, part, isFirstGroupOfPart)
+              : { audioStartSec: null, audioEndSec: null, partDirections: null };
+          return {
+            id: g.id,
+            groupIndex: gIdx,
+            part,
+            skill: g.skill,
+            taskCode: g.taskCode,
+            title: g.title,
+            instructions: g.instructions,
+            audioUrl: mediaUrlForKey(g.audioUrl),
+            audioStartSec: audioMeta.audioStartSec,
+            audioEndSec: audioMeta.audioEndSec,
+            partDirections: audioMeta.partDirections,
+            images: g.stimuli
+              .filter((s) => s.type === 'IMAGE' && s.storageKey)
+              .map((s) => ({
+                id: s.id,
+                url: mediaUrlForKey(s.storageKey)!,
+                altText: s.altText ?? g.title ?? 'Hình ảnh đề thi TOEIC',
+              })),
+            questions: g.testQuestions.map((tq) => ({
+              testQuestionId: tq.id,
+              questionNumber: tq.orderIndex,
+              content: tq.question.content,
+              selectedOptionIds: answerMap.get(tq.id) ?? [],
+              options: tq.question.options.map((opt, oIdx) => ({
+                id: opt.id,
+                label: ['A', 'B', 'C', 'D'][oIdx] ?? String(oIdx + 1),
+                content: opt.content,
+              })),
             })),
-          questions: g.testQuestions.map((tq) => ({
-            testQuestionId: tq.id,
-            questionNumber: tq.orderIndex,
-            content: tq.question.content,
-            selectedOptionIds: answerMap.get(tq.id) ?? [],
-            options: tq.question.options.map((opt, oIdx) => ({
-              id: opt.id,
-              label: ['A', 'B', 'C', 'D'][oIdx] ?? String(oIdx + 1),
-              content: opt.content,
-            })),
-          })),
-        };
-      }),
+          };
+        });
+      })(),
     };
   }
 
@@ -813,6 +968,10 @@ export class PracticeTestsService {
       });
 
       partBuckets.set(part, bucket);
+      const audioMeta =
+        g.skill === ToeicSkill.LISTENING
+          ? resolveListeningGroupAudioMetadata(g.audioUrl, part, false)
+          : { audioStartSec: null, audioEndSec: null };
 
       return {
         id: g.id,
@@ -822,6 +981,8 @@ export class PracticeTestsService {
         title: g.title,
         instructions: g.instructions,
         audioUrl: mediaUrlForKey(g.audioUrl),
+        audioStartSec: audioMeta.audioStartSec,
+        audioEndSec: audioMeta.audioEndSec,
         images: g.stimuli
           .filter((s) => s.type === 'IMAGE' && s.storageKey)
           .map((s) => ({

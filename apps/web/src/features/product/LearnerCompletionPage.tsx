@@ -20,9 +20,19 @@ const CRITERION_DOMAIN_LABELS: Record<string, string> = {
 
 function formatCriterionLabel(rawLabel: string | undefined, domain: string) {
   if (rawLabel) {
-    return rawLabel.replace(/\s*\((W0\d|W06\/LMS)\)/gi, '').trim();
+    return rawLabel
+      .replace(/\s*\((W0\d|W06\/LMS|TEST_DISPOSABLE)\)/gi, '')
+      .replace(/\bAssignment\b/gi, 'bài tập')
+      .trim();
   }
   return CRITERION_DOMAIN_LABELS[domain] || domain;
+}
+
+function humanizeMissingEvidence(raw: string): string {
+  return raw
+    .replace(/\s*\((ASSIGNMENT|OVERALL_PUBLISHED|QUIZ|REGULAR|MIDTERM|FINAL|WEIGHTED_TOTAL|W0\d|W06\/LMS)\)/gi, '')
+    .replace(/\bAssignment\b/gi, 'bài tập')
+    .trim();
 }
 
 type ProgressFilter = 'ALL' | 'CERTIFIED' | 'ACTIVE';
@@ -347,8 +357,20 @@ export function CompletionPage() {
           const progressPercent =
             readiness?.lmsProgress?.progressPercent ?? e.progress?.progressPercent ?? 0;
 
-          const w03 = readiness?.evidenceSummary?.w03 ?? snap?.evidenceSummary?.w03;
-          const w06 = readiness?.evidenceSummary?.w06 ?? snap?.evidenceSummary?.w06;
+          const w03Live = readiness?.evidenceSummary?.w03;
+          const w06Live = readiness?.evidenceSummary?.w06;
+          const w03 =
+            issued && snap?.evidenceSummary?.w03 && w03Live?.avgGradePercent == null
+              ? snap.evidenceSummary.w03
+              : (w03Live ?? snap?.evidenceSummary?.w03);
+          const w06 =
+            issued && snap?.evidenceSummary?.w06 && !(w06Live && w06Live.totalOpenedSessions > 0)
+              ? snap.evidenceSummary.w06
+              : (w06Live ?? snap?.evidenceSummary?.w06);
+          const displayCriteria =
+            issued && snap?.evaluation?.criteria?.length
+              ? snap.evaluation.criteria
+              : (readiness?.evaluation?.criteria ?? []);
 
           const courseDisplayTitle = e.classOffering.course?.title
             ? learnerCourseLabel(e.classOffering.course.title)
@@ -494,11 +516,11 @@ export function CompletionPage() {
                     </div>
 
                     {/* Criteria List (clean domain names, no dev codes) */}
-                    {readiness?.evaluation?.criteria && readiness.evaluation.criteria.length > 0 && (
+                    {displayCriteria.length > 0 && (
                       <div className="space-y-1.5">
                         <p className="text-xs font-bold text-slate-700">Tiêu chí hoàn thành khóa học</p>
                         <ul className="space-y-1.5">
-                          {readiness.evaluation.criteria.map((c) => {
+                          {displayCriteria.map((c: any) => {
                             const passed = c.status === 'SATISFIED' || c.status === 'MET';
                             return (
                               <li
@@ -518,7 +540,7 @@ export function CompletionPage() {
                                   c.observedNumericValue !== undefined &&
                                   c.minNumericValue !== null &&
                                   c.minNumericValue !== undefined
-                                    ? `${c.observedNumericValue} / ${c.minNumericValue} · `
+                                    ? `${c.observedNumericValue}% / ${c.minNumericValue}% · `
                                     : ''}
                                   {passed ? 'Đạt' : 'Chưa đủ'}
                                 </span>
@@ -535,7 +557,7 @@ export function CompletionPage() {
                         <p className="font-bold">Cần hoàn thành thêm:</p>
                         <ul className="list-disc pl-4 space-y-0.5">
                           {missingEvidence.map((item, idx) => (
-                            <li key={idx}>{item}</li>
+                            <li key={idx}>{humanizeMissingEvidence(item)}</li>
                           ))}
                         </ul>
                       </div>

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuth } from '@/features/auth/auth-context';
 import { apiFetch } from '@/lib/api-client';
-import { CertificatesWorkspacePage } from '@/pages/CertificatesWorkspacePage';
+import { CertificateLookupPage, CertificatesWorkspacePage } from '@/pages/CertificatesWorkspacePage';
 import { CompletionPage } from './LearnerCompletionPage';
 import { enrollmentApi } from '@/features/enrollments/api';
 
@@ -308,5 +308,157 @@ describe('Q05 Completion Criteria & Internal Certificates UI', () => {
       'href',
       '/certificates/lookup?code=SE-CERT-2026-5F1ACC08',
     );
+  });
+
+  it('CertificateLookupPage humanizes raw class codes and technical audit jargon while allowing official sheet preview', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({
+      id: 'cert-k24',
+      certificateCode: 'SE-CERT-2026-5F1ACC08',
+      state: 'ISSUED',
+      isTestPolicy: false,
+      issuedAt: '2026-11-14T19:17:57Z',
+      reviewerName: 'ThS. Trần Quốc Tuấn (Quản lý Đào tạo)',
+      issuerName: 'TS. Lê Minh Hạnh (Quản lý Học vụ Học viên)',
+      immutableSnapshot: {
+        learner: { fullName: 'Học viên Smart English' },
+        course: { title: 'TOEIC Reading Strategies & Grammar 550+', level: 'B1' },
+        classOffering: {
+          code: 'W01-4f057faf-9d1d-46c2-8764-94a311a9d7a1-1',
+          name: 'TOEIC nền tảng · Lớp trực tuyến buổi tối',
+        },
+        evidenceSummary: {
+          w03: { avgGradePercent: 94.5 },
+          w06: { attendanceRatePercent: 100 },
+        },
+        evaluation: {
+          criteria: [
+            {
+              criterionId: 'CRIT_W03_GRADE',
+              domain: 'W03_GRADE',
+              label: 'Trung bình các đầu điểm đã công bố (W03)',
+              observedNumericValue: 94.5,
+              minNumericValue: 70,
+              status: 'SATISFIED',
+            },
+          ],
+        },
+      },
+      events: [
+        {
+          id: 'ev-1',
+          kind: 'CERTIFICATE_ISSUED',
+          reason: 'Học vụ độc lập phát hành chứng chỉ nội bộ với snapshot kết quả bất biến.',
+          createdAt: '2026-11-14T19:17:57Z',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/certificates/lookup?code=SE-CERT-2026-5F1ACC08']}>
+        <Routes>
+          <Route path="/certificates/lookup" element={<CertificateLookupPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Hợp lệ · Đã xác thực')).toBeInTheDocument();
+    expect(screen.queryByText(/W01-4f057faf/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/SE-FOUNDATION-01B/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/snapshot kết quả bất biến/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/kiểm toán/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText('94.5%').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('100%').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Xem mẫu giấy chứng nhận/ }));
+    expect(
+      screen.getByRole('region', { name: /Mẫu chứng nhận hoàn thành khóa học Smart English/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('filters class options by selected program and opens a modal when Xem thử is clicked', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path.endsWith('/preview')) {
+        return {
+          policy: {
+            id: 'pol-1',
+            code: 'POL-COURSE-A',
+            title: 'Chuẩn hoàn thành Khóa A',
+            state: 'APPROVED',
+            courseId: 'course-a',
+            classOfferingId: 'cls-a1',
+          },
+          sampleCount: 1,
+          summaryCounts: { ELIGIBLE_FOR_REVIEW: 1 },
+          enrollments: [
+            {
+              enrollmentId: 'enr-a1',
+              learner: { fullName: 'Lê Minh Khôi', email: 'khoi@gmail.com' },
+              classOffering: { id: 'cls-a1', code: 'SE-A-01', name: 'Lớp của Khóa A' },
+              status: 'ELIGIBLE_FOR_REVIEW',
+              statusLabel: 'ĐẠT ĐIỀU KIỆN',
+              missingEvidence: [],
+              evidenceSummary: {
+                w03: { avgGradePercent: 88 },
+                w06: { attendanceRatePercent: 92 },
+              },
+            },
+          ],
+        };
+      }
+      return {
+        courses: [
+          { id: 'course-a', title: 'Chương trình TOEIC A', level: 'A2' },
+          { id: 'course-b', title: 'Chương trình TOEIC B', level: 'B2' },
+        ],
+        classes: [
+          { id: 'cls-a1', code: 'SE-A-01', name: 'Lớp của Khóa A', courseId: 'course-a' },
+          { id: 'cls-b1', code: 'SE-B-01', name: 'Lớp của Khóa B', courseId: 'course-b' },
+        ],
+        policies: [
+          {
+            id: 'pol-1',
+            courseId: 'course-a',
+            classOfferingId: 'cls-a1',
+            code: 'POL-COURSE-A',
+            version: 1,
+            title: 'Chuẩn hoàn thành Khóa A',
+            description: 'Đạt điểm và chuyên cần.',
+            state: 'APPROVED',
+            courseTitle: 'Chương trình TOEIC A',
+            classCode: 'SE-A-01',
+            reviewerName: 'TS. Lê Minh Hạnh',
+            criteria: [],
+          },
+        ],
+        enrollments: [],
+        certificates: [],
+        reviews: [],
+        events: [],
+      };
+    });
+
+    render(
+      <MemoryRouter>
+        <CertificatesWorkspacePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Tạo chính sách mới/i }));
+
+    // Course A is selected initially -> only Lớp của Khóa A is offered, NOT Lớp của Khóa B
+    const classSelect = screen.getByLabelText(/Áp dụng lớp/i) as HTMLSelectElement;
+    expect(classSelect.innerHTML).toContain('Lớp của Khóa A');
+    expect(classSelect.innerHTML).not.toContain('Lớp của Khóa B');
+
+    // Switch to Course B -> classSelect resets and shows only Lớp của Khóa B
+    fireEvent.change(screen.getByLabelText(/Chương trình đào tạo/i), { target: { value: 'course-b' } });
+    expect(classSelect.value).toBe('');
+    expect(classSelect.innerHTML).toContain('Lớp của Khóa B');
+    expect(classSelect.innerHTML).not.toContain('Lớp của Khóa A');
+
+    // Click Xem thử -> opens modal dialog with preview learner result
+    fireEvent.click(screen.getByRole('button', { name: /Xem thử/i }));
+    expect(await screen.findByRole('dialog', { name: /Xem thử áp dụng chính sách/i })).toBeInTheDocument();
+    expect(screen.getByText(/Lê Minh Khôi/)).toBeInTheDocument();
   });
 });

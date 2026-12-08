@@ -43,6 +43,7 @@ export type Program = {
 
 export type AcademicClass = {
   id: string;
+  versionId?: string | null;
   courseId: string;
   code: string;
   name: string;
@@ -61,6 +62,7 @@ export type AcademicClass = {
   classEnd?: string | null;
   updatedAt: string;
   activeLearnerCount: number;
+  canEditTuition?: boolean;
   editable?: boolean;
   course: { id: string; title: string; createdById?: string };
   instructor: { id: string; fullName: string } | null;
@@ -131,10 +133,31 @@ export const academicApi = {
   ) =>
     apiFetch<AcademicClass>(base + '/classes/' + encodeURIComponent(classId) + '/roadmap', {
       method: 'PUT',
-      body: JSON.stringify({ items, syncTeachingSessions, reason }),
+      body: JSON.stringify({
+        items: items.map((item, idx) => ({
+          ...(item.id ? { id: item.id } : {}),
+          weekNumber: Number(item.weekNumber),
+          sessionNumber: Number(item.sessionNumber),
+          sessionDate: item.sessionDate,
+          startTime: item.startTime,
+          endTime: item.endTime,
+          periods: Number(item.periods),
+          modality: item.modality,
+          roomId: item.modality === 'ONLINE' ? null : (item.roomId || null),
+          locationText: item.locationText || null,
+          meetingUrl: item.meetingUrl || null,
+          topicTitle: item.topicTitle,
+          contentSummary: item.contentSummary ?? '',
+          sourceModuleId: item.sourceModuleId || null,
+          teachingSessionId: item.teachingSessionId || null,
+          orderIndex: idx,
+        })),
+        syncTeachingSessions,
+        reason,
+      }),
     }),
   syncLmsSections: (classId: string, reason?: string) =>
-    apiFetch<{ createdCount: number; totalSections: number }>(
+    apiFetch<{ createdCount: number; totalSections: number; deferredToInstructor?: boolean }>(
       base + '/classes/' + encodeURIComponent(classId) + '/sync-lms-sections',
       {
         method: 'POST',

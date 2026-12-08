@@ -16,7 +16,12 @@ import {
   internalPlacementRelease,
   releasedTiming,
 } from './internal-release';
-import type { TimingPolicy } from './workflow.policy';
+import {
+  duration,
+  nextPhase,
+  type Phase,
+  type TimingPolicy,
+} from './workflow.policy';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import { ClassLmsService } from '../class-lms/class-lms.service';
@@ -172,12 +177,56 @@ export class PlacementIntegrationService {
             policy.digest !== quizDigest(policy.body)
           )
             throw new ConflictException('INTERNAL_TIMING_POLICY_CHANGED');
-          releasedTiming(release, source, policy.id, policy.body as unknown as TimingPolicy);
+          const timing = releasedTiming(
+            release,
+            source,
+            policy.id,
+            policy.body as unknown as TimingPolicy,
+          );
+          const now = await this.lms.now(tx);
           const attempt = await tx.testAttempt.findFirst({
             where: { learnerId: actor.id, placementVersionId: source.id },
-            select: { id: true, placementSitting: { select: { phase: true } } },
-            orderBy: { startedAt: 'desc' },
+            select: {
+              id: true,
+              placementSitting: {
+                select: { phase: true, taskIndex: true, deadline: true },
+              },
+            },
+            orderBy: { attemptNumber: 'desc' },
           });
+          const sitting = attempt?.placementSitting;
+          let effectiveStatus = sitting?.phase;
+          let retakeAllowed =
+            sitting?.phase === 'SUBMITTED' || sitting?.phase === 'BLOCKED_REVIEW';
+          if (sitting && !retakeAllowed && sitting.deadline && now >= sitting.deadline) {
+            if (sitting.phase === 'SPEAKING') {
+              const activeRec = await tx.placementTaskRecording.findFirst({
+                where: {
+                  attemptId: attempt.id,
+                  state: 'STARTED',
+                  uploadDeadline: { gte: now },
+                },
+              });
+              if (!activeRec) {
+                retakeAllowed = true;
+                effectiveStatus = 'BLOCKED_REVIEW';
+              }
+            } else {
+              const next = nextPhase(sitting.phase as Phase, sitting.taskIndex, source.s, false);
+              if (next.phase === 'SUBMITTED') {
+                retakeAllowed = true;
+                effectiveStatus = 'SUBMITTED';
+              } else {
+                const nextSeconds = duration(next.phase, next.index, source.s, timing);
+                if (sitting.deadline.getTime() + nextSeconds * 1000 <= now.getTime()) {
+                  retakeAllowed = true;
+                  effectiveStatus = 'BLOCKED_REVIEW';
+                } else {
+                  effectiveStatus = next.phase;
+                }
+              }
+            }
+          }
           sources.push({
             id: source.id,
             mode: source.mode,
@@ -187,8 +236,8 @@ export class PlacementIntegrationService {
             policyId: policy.id,
             itemCount: source.s.allQuestionIds.length,
             attemptId: attempt?.id,
-            attemptStatus: attempt?.placementSitting?.phase,
-            retakeAllowed: attempt?.placementSitting?.phase === 'SUBMITTED',
+            attemptStatus: effectiveStatus,
+            retakeAllowed,
           });
         }
         return {
@@ -703,7 +752,9 @@ export class PlacementIntegrationService {
           process.env.PLACEMENT_INTERNAL_RELEASE === INTERNAL_RELEASE
             ? x.placementSitting?.phase === 'SUBMITTED'
               ? 'Kiểm tra đầu vào · Đã nộp bài'
-              : 'Kiểm tra đầu vào · Đang làm bài'
+              : x.placementSitting?.phase === 'BLOCKED_REVIEW'
+                ? 'Kiểm tra đầu vào · Phiên đã kết thúc'
+                : 'Kiểm tra đầu vào · Đang làm bài'
             : x.placementSitting
               ? x.placementSitting.phase === 'BLOCKED_REVIEW'
                 ? 'Cần học vụ kiểm tra'
@@ -718,7 +769,10 @@ export class PlacementIntegrationService {
           goalWriting: x.placementGoalWriting,
         },
         resultPath: x.placementSitting
-          ? '/placement/sittings/' + x.id + '/result'
+          ? process.env.PLACEMENT_INTERNAL_RELEASE === INTERNAL_RELEASE &&
+            x.placementSitting.phase === 'BLOCKED_REVIEW'
+            ? null
+            : '/placement/sittings/' + x.id + '/result'
           : x.placementVersionId
             ? '/placement/previews/' + x.id + '/result'
             : null,

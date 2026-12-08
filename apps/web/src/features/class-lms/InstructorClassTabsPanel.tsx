@@ -39,7 +39,7 @@ import type {
   UnifiedStudentRow,
 } from './lms-local-api';
 
-export type ClassroomTab = 'course' | 'info' | 'students' | 'grades' | 'progress';
+export type ClassroomTab = 'course' | 'info' | 'students' | 'grades' | 'progress' | 'chat';
 
 type GradeColumnFilter = 'ALL' | 'ASSIGNMENT' | 'QUIZ_REGULAR' | 'EXAM' | 'ATTENDANCE';
 
@@ -485,22 +485,40 @@ export function InstructorClassInfoTab({
       {/* Official published sessions */}
       {tree.officialSessions && tree.officialSessions.length > 0 && (
         <div className="rounded-xl border border-slate-200 bg-[#f8f9fa] p-4 space-y-3">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-[#e66f2b]">
-            <Calendar className="h-4 w-4" aria-hidden="true" />
-            Buổi học đã công bố ({tree.officialSessions.length} buổi)
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-[#e66f2b]">
+              <Calendar className="h-4 w-4" aria-hidden="true" />
+              Buổi học đã công bố ({tree.officialSessions.length} buổi)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Tạo hoạt động điểm danh trực tiếp tại tab Khóa học; đề xuất link Meet hoặc đổi lịch tại từng buổi.
+            </p>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {tree.officialSessions.map((ts, idx) => (
               <div
                 key={ts.id}
                 className="rounded-lg border border-slate-200 bg-white p-3.5 text-xs space-y-1.5"
               >
-                <p className="font-semibold text-slate-900">
-                  Buổi #{idx + 1} · {formatShortDate(ts.startsAt)}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-900">
+                    Buổi #{idx + 1} · {formatShortDate(ts.startsAt)}
+                  </p>
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                    {ts.modality === 'ONLINE'
+                      ? 'Trực tuyến'
+                      : ts.modality === 'HYBRID'
+                        ? 'Kết hợp'
+                        : 'Trực tiếp'}
+                  </span>
+                </div>
                 <p className="text-slate-600">
                   {schoolTime(ts.startsAt)} – {schoolTime(ts.endsAt)}
-                  {ts.room ? ` · Phòng ${ts.room.code}` : ''}
+                  {ts.room
+                    ? ` · Phòng ${ts.room.code}`
+                    : ts.modality === 'ONLINE'
+                      ? ' · Google Meet'
+                      : ''}
                 </p>
                 <div className="flex flex-wrap gap-3 pt-1">
                   {ts.approvedMeetUrl && (
@@ -514,14 +532,14 @@ export function InstructorClassInfoTab({
                       <ExternalLink className="size-3" aria-hidden="true" />
                     </a>
                   )}
-                  {tree.sessionEngagementEnabled && (
-                    <Link
-                      className="font-semibold text-[#2f7d32] hover:underline"
-                      to={`/classroom/${classId}/attendance?sessionId=${ts.id}&mode=attendance`}
-                    >
-                      Mở điểm danh buổi #{idx + 1} →
-                    </Link>
-                  )}
+                  <Link
+                    className="font-semibold text-[#2f5d1e] hover:underline"
+                    to={`/instructor/requests?classId=${classId}&sessionId=${ts.id}${ts.modality === 'OFFLINE' ? '&tab=schedule' : ''}`}
+                  >
+                    {ts.modality === 'OFFLINE'
+                      ? 'Xin nghỉ / Đổi lịch →'
+                      : 'Đề xuất Meet / Đổi lịch →'}
+                  </Link>
                 </div>
               </div>
             ))}

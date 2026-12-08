@@ -11,6 +11,10 @@ export function CourseCard({ course }: { course: PublicCourse }) {
     (o) => o.registrationState === 'AVAILABLE' && !o.isFull,
   );
   const fullOfferings = course.classOfferings.filter((o) => o.isFull || o.registrationState === 'FULL');
+  const totalRemainingSeats = availableOfferings.reduce(
+    (sum, item) => sum + (item.remainingSeats ?? 0),
+    0,
+  );
   return (
     <article className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
       <img
@@ -21,14 +25,14 @@ export function CourseCard({ course }: { course: PublicCourse }) {
       />
       <div className="flex flex-1 flex-col p-5">
         <div className="flex flex-wrap gap-2 text-xs font-semibold uppercase tracking-wide">
-          <span className="rounded-full bg-[#f4f8f1] px-2.5 py-1 text-[#3f642c]">
+          <span className="inline-flex items-center whitespace-nowrap rounded-full bg-[#f4f8f1] px-2.5 py-1 text-[#3f642c]">
             {courseLevelLabel(course.level)}
           </span>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
+          <span className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">
             {skillScopeLabel(course.skillScope)}
           </span>
           {course.openOfferingCount > 0 ? (
-            <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
+            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
               {availableOfferings.length > 0
                 ? `${availableOfferings.length} lớp còn chỗ`
                 : fullOfferings.length > 0
@@ -36,7 +40,7 @@ export function CourseCard({ course }: { course: PublicCourse }) {
                   : `${course.openOfferingCount} lớp thông tin`}
             </span>
           ) : (
-            <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-800">
+            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-1 text-amber-800">
               Sắp mở lịch khai giảng mới
             </span>
           )}
@@ -49,9 +53,11 @@ export function CourseCard({ course }: { course: PublicCourse }) {
           {course.openOfferingCount > 0 ? (
             <p className="font-medium">
               Đang có {course.openOfferingCount} lớp để xem thông tin lịch học & học phí
-              {availableOfferings[0]?.remainingSeats != null
-                ? ` · Còn ${availableOfferings[0].remainingSeats} chỗ trống`
-                : ''}
+              {availableOfferings.length > 1 && totalRemainingSeats > 0
+                ? ` · Tổng còn ${totalRemainingSeats} chỗ trống`
+                : availableOfferings[0]?.remainingSeats != null
+                  ? ` · Còn ${availableOfferings[0].remainingSeats} chỗ trống`
+                  : ''}
             </p>
           ) : (
             <p className="font-medium text-slate-600">

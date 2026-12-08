@@ -289,7 +289,34 @@ export function PracticeTestResultPage({ byTestHistory = false }: { byTestHistor
                 </div>
                 {group.audioUrl && (
                   <div className="w-full max-w-sm">
-                    <audio controls preload="none" src={group.audioUrl} className="h-9 w-full">
+                    <audio
+                      controls
+                      preload="metadata"
+                      src={group.audioUrl}
+                      className="h-9 w-full"
+                      onLoadedMetadata={(e) => {
+                        const start = group.audioStartSec ?? 0;
+                        if (start > 0 && e.currentTarget.currentTime < start) {
+                          e.currentTarget.currentTime = start;
+                        }
+                      }}
+                      onPlay={(e) => {
+                        const start = group.audioStartSec ?? 0;
+                        const end = group.audioEndSec ?? null;
+                        if (
+                          (start > 0 && e.currentTarget.currentTime < start - 0.5) ||
+                          (end !== null && e.currentTarget.currentTime >= end - 0.25)
+                        ) {
+                          e.currentTarget.currentTime = start;
+                        }
+                      }}
+                      onTimeUpdate={(e) => {
+                        const end = group.audioEndSec ?? null;
+                        if (end !== null && e.currentTarget.currentTime >= end) {
+                          e.currentTarget.pause();
+                        }
+                      }}
+                    >
                       Trình duyệt không hỗ trợ phát lại âm thanh.
                     </audio>
                   </div>

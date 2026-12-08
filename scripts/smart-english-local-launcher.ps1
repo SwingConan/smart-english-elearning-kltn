@@ -144,18 +144,24 @@ try {
   $script:State=[pscustomobject]@{status='STARTING';runId=[guid]::NewGuid().ToString();processes=@();lastError=$null;updatedAt=$null;localUrl=$LocalUrl;postgresReused=$false};Save-State
 
   $script:Stage='Kiem tra va khoi dong PostgreSQL (55401)'
+  Write-Host 'Dang khoi dong PostgreSQL local (cong 55401)... Neu lan truoc tat dot ngot, qua trinh tu phuc hoi co the mat vai phut.'
   $physical=& $control -D $Data 2>$null
   if($LASTEXITCODE -ne 0 -or -not($physical -match '7702384118803149788')){throw 'Physical identity PostgreSQL khong khop.'}
   if(-not(Port-Open 55401)){
-    $pgStart=Start-Process -FilePath $pgCtl -ArgumentList @('start','-D',('"'+$Data+'"'),'-o','"-p 55401 -h 127.0.0.1"','-l',('"'+(Join-Path $StateDir 'postgres.log')+'"'),'-w','-t','120') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $StateDir 'postgres-start.log') -RedirectStandardError (Join-Path $StateDir 'postgres-start.stderr.log') -PassThru
+    $pgStart=Start-Process -FilePath $pgCtl -ArgumentList @('start','-D',('"'+$Data+'"'),'-o','"-p 55401 -h 127.0.0.1"','-l',('"'+(Join-Path $StateDir 'postgres.log')+'"'),'-w','-t','300') -WindowStyle Hidden -RedirectStandardOutput (Join-Path $StateDir 'postgres-start.log') -RedirectStandardError (Join-Path $StateDir 'postgres-start.stderr.log') -PassThru
     $null=$pgStart.Handle
-    if(-not $pgStart.WaitForExit(130000) -or -not(Port-Open 55401)){throw 'Khong khoi dong duoc PostgreSQL. Xem postgres-start.log.'}
+    if(-not $pgStart.WaitForExit(310000) -or -not(Port-Open 55401)){throw 'Khong khoi dong duoc PostgreSQL. Xem postgres-start.log.'}
     $pgId=[int](Get-Content -LiteralPath (Join-Path $Data 'postmaster.pid') -TotalCount 1)
     $script:State.processes=@(Process-Record 'postgres' $pgId);Save-State
-  }else{$script:State.postgresReused=$true;Save-State}
+  }else{
+    $script:State.postgresReused=$true;Save-State
+    Write-Host 'PostgreSQL 55401 dang mo; dang cho san sang ket noi...'
+  }
   if(Test-Path -LiteralPath $pgReady){
-    $pgWait=[DateTime]::UtcNow.AddSeconds(60)
-    do{& $pgReady -h 127.0.0.1 -p 55401 -q 2>$null;if($LASTEXITCODE -eq 0){break};Start-Sleep -Milliseconds 400}while([DateTime]::UtcNow -lt $pgWait)
+    $pgWait=[DateTime]::UtcNow.AddSeconds(240)
+    $pgOk=$false
+    do{& $pgReady -h 127.0.0.1 -p 55401 -q 2>$null;if($LASTEXITCODE -eq 0){$pgOk=$true;break};Start-Sleep -Milliseconds 500}while([DateTime]::UtcNow -lt $pgWait)
+    if(-not $pgOk){throw 'PostgreSQL 55401 van dang phuc hoi du lieu (WAL). Vui long doi them it phut roi chay lai.'}
   }
   & $script:Node scripts/br136-launcher-preflight.cjs;if($LASTEXITCODE -ne 0){throw 'Kiem tra database preflight that bai.'}
 

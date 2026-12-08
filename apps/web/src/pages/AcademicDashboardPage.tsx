@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
+  ArrowRight,
   FolderKanban,
-  Layers,
   PlusCircle,
   Search,
 } from 'lucide-react';
@@ -35,6 +35,8 @@ export function AcademicDashboardPage() {
     defaultDurationWeeks: 12,
     defaultSessionsCount: 24,
     defaultPeriodsPerSession: 3,
+    defaultPricingType: 'PAID' as 'FREE' | 'PAID',
+    defaultTuitionFeeVnd: 1850000,
     reason: '',
   });
   const key = tab + '|' + query + '|' + page;
@@ -64,7 +66,15 @@ export function AcademicDashboardPage() {
     setBusy(true);
     setError('');
     try {
-      const p = await academicApi.write<Program>('/programs', form);
+      const p = await academicApi.write<Program>('/programs', {
+        ...form,
+        defaultTuitionFeeVnd:
+          form.defaultPricingType === 'FREE' ? 0 : Number(form.defaultTuitionFeeVnd) || 0,
+        reason:
+          form.reason.trim().length >= 10
+            ? form.reason.trim()
+            : 'Khởi tạo chương trình đào tạo mới theo kế hoạch trung tâm',
+      });
       navigate('/academic/programs/' + p.id);
     } catch {
       setError('Chưa lưu được chương trình. Kiểm tra dữ liệu, phiên và thử lại.');
@@ -240,17 +250,28 @@ export function AcademicDashboardPage() {
                               </QaRecordGate>
                             </td>
                             <td className="text-xs text-slate-600">
-                              <span className="font-medium text-slate-800">{item.level}</span> ·{' '}
-                              {item.isPublished ? 'Đã công khai' : 'Bản nháp'}
+                              <div>
+                                <span className="font-medium text-slate-800">{item.level}</span> ·{' '}
+                                {item.isPublished ? 'Đã công khai' : 'Chưa mở danh mục'}
+                              </div>
+                              {item.defaultPricingType && (
+                                <div className="mt-0.5 text-[11px] font-semibold text-[#2f5d1e]">
+                                  {item.defaultPricingType === 'FREE'
+                                    ? 'Miễn phí'
+                                    : item.defaultTuitionFeeVnd
+                                      ? `${new Intl.NumberFormat('vi-VN').format(item.defaultTuitionFeeVnd)} VND`
+                                      : ''}
+                                </div>
+                              )}
                             </td>
                             <td className="text-xs font-semibold">{item._count.classOfferings} lớp</td>
                             <td>
                               <Link
-                                to={'/academic/programs/' + item.id + '/versions'}
+                                to={'/academic/programs/' + item.id}
                                 className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1 text-xs"
                               >
-                                <Layers size={13} aria-hidden="true" />
-                                Phiên bản &amp; Học phí
+                                Thiết lập &amp; Mở lớp
+                                <ArrowRight size={13} aria-hidden="true" />
                               </Link>
                             </td>
                           </tr>
@@ -320,14 +341,14 @@ export function AcademicDashboardPage() {
           })()}
         </div>
 
-        {/* Right Form Card: Create Draft Program */}
+        {/* Right Form Card: Create Program */}
         <section className="workspace-card space-y-4">
           {tab === 'classes' && (
-            <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs text-indigo-950">
+            <div className="rounded-xl border border-[#cde0c2] bg-[#f4f9f1] p-3 text-xs text-[#2f5d1e]">
               <strong className="font-semibold">Mở lớp học mới:</strong> Chọn một chương trình ở tab{' '}
               <button
                 type="button"
-                className="font-bold underline hover:text-indigo-700"
+                className="font-bold underline hover:text-[#e66f2b]"
                 onClick={() => {
                   setTab('programs');
                   setPage(1);
@@ -335,15 +356,14 @@ export function AcademicDashboardPage() {
               >
                 Chương trình
               </button>{' '}
-              rồi vào mục <em>Phiên bản &amp; Học phí</em> để khởi tạo lớp theo học phí đã duyệt.
+              rồi nhấn <strong>Thiết lập &amp; Mở lớp</strong> để mở lớp trực tiếp.
             </div>
           )}
           <div className="border-b border-slate-100 pb-3">
-            <span className="badge-draft">Khởi tạo chuẩn mới</span>
-            <h2 className="mt-1.5 text-xl font-bold text-slate-950">Tạo chương trình nháp</h2>
+            <span className="badge-info">Chương trình đào tạo</span>
+            <h2 className="mt-1.5 text-xl font-bold text-slate-950">Tạo chương trình mới</h2>
             <p className="mt-1 text-xs text-slate-600">
-              Chương trình mới khởi tạo ở trạng thái bản nháp trước khi cấu hình học phần và phiên bản
-              điều khoản.
+              Khai báo thông tin khóa học, thời lượng chuẩn và mức học phí mặc định để soạn học phần và mở lớp ngay.
             </p>
           </div>
 
@@ -440,22 +460,42 @@ export function AcademicDashboardPage() {
                 />
               </label>
             </div>
-            <label className="block space-y-1 text-sm font-semibold text-slate-700 sm:col-span-2">
-              Lý do tạo
-              <textarea
+            <label className="block space-y-1 text-xs font-semibold text-slate-700">
+              Loại học phí chuẩn
+              <select
                 className={control + ' block w-full'}
-                rows={2}
-                required
-                minLength={10}
-                maxLength={500}
-                value={form.reason}
-                onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
+                value={form.defaultPricingType}
+                onChange={(e) =>
+                  setForm((f) => ({
+                    ...f,
+                    defaultPricingType: e.target.value as 'FREE' | 'PAID',
+                    defaultTuitionFeeVnd: e.target.value === 'FREE' ? 0 : f.defaultTuitionFeeVnd || 1850000,
+                  }))
+                }
+              >
+                <option value="PAID">Có học phí</option>
+                <option value="FREE">Miễn phí (0 VND)</option>
+              </select>
+            </label>
+            <label className="block space-y-1 text-xs font-semibold text-slate-700">
+              Học phí mặc định (VND)
+              <input
+                type="number"
+                min={form.defaultPricingType === 'FREE' ? 0 : 1}
+                max={1000000000}
+                disabled={form.defaultPricingType === 'FREE'}
+                required={form.defaultPricingType === 'PAID'}
+                className={control + ' block w-full disabled:bg-slate-100 disabled:text-slate-400'}
+                value={form.defaultTuitionFeeVnd}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, defaultTuitionFeeVnd: Number(e.target.value) }))
+                }
               />
             </label>
             <div className="flex justify-end sm:col-span-2">
               <button type="submit" className="btn-primary text-sm" disabled={busy}>
                 <PlusCircle size={16} aria-hidden="true" />
-                {busy ? 'Đang lưu…' : 'Tạo bản nháp'}
+                {busy ? 'Đang lưu…' : 'Tạo chương trình'}
               </button>
             </div>
           </form>

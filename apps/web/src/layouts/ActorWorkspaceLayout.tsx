@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router';
 import {
-  BookOpen,
   Building2,
   Calendar,
   CheckSquare,
@@ -23,7 +22,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  UserCheck,
   UserRound,
   X,
   type LucideIcon,
@@ -80,11 +78,10 @@ function getRoleNavGroups(role: UserRole): NavGroup[] {
           items: [
             { to: '/academic', label: 'Chương trình & Lớp học', icon: FolderKanban, end: true },
             { to: '/academic/planning', label: 'Phòng học & Xếp lịch', icon: Building2 },
-            { to: '/academic/approvals', label: 'Yêu cầu chờ duyệt', icon: CheckSquare },
             {
               to: '/academic/session-engagement',
-              label: 'Buổi học & Điểm danh',
-              icon: UserCheck,
+              label: 'Phê duyệt đề xuất Giảng viên',
+              icon: CheckSquare,
             },
           ],
         },

@@ -847,12 +847,6 @@ export function IuhStudentShell({
           location.pathname.startsWith('/completion'),
         mobileIcon: Award,
       },
-      {
-        to: '/practice-tests',
-        label: 'Luyện đề TOEIC',
-        active: location.pathname.startsWith('/practice-tests'),
-        mobileIcon: FileCheck2,
-      },
     ],
     extraLinks: [
       { to: '/student/finance', label: 'Học phí & Thanh toán', icon: CreditCard },
@@ -1046,11 +1040,11 @@ export function IuhAcademicShell({
       mobileIcon: Building2,
     },
     {
-      to: '/academic/approvals',
+      to: '/academic/session-engagement',
       label: 'Phê duyệt',
       active:
-        location.pathname.startsWith('/academic/approvals') ||
-        location.pathname.startsWith('/academic/session-engagement'),
+        location.pathname.startsWith('/academic/session-engagement') ||
+        location.pathname.startsWith('/consultations'),
       mobileIcon: CheckSquare,
     },
     calendarLink,
@@ -1076,24 +1070,30 @@ export function IuhAcademicShell({
       active: location.pathname.startsWith('/knowledge'),
       mobileIcon: Library,
     },
-    calendarLink,
+    {
+      to: '/workspace/support#referrals',
+      label: 'Phiếu hỗ trợ học viên',
+      active: location.pathname.startsWith('/workspace/support'),
+      mobileIcon: MessageSquare,
+    },
   ];
 
   const trainingExtraLinks = [
-    { to: '/academic/session-engagement', label: 'Duyệt Meet, Đổi lịch & Điểm danh', icon: Video },
+    { to: '/academic/session-engagement', label: 'Duyệt Meet, Đổi lịch & Điểm danh (GV)', icon: Video },
+    { to: '/consultations', label: 'Duyệt hồ sơ & Link tư vấn 1:1 (GV)', icon: MessageSquare },
     { to: '/workspace/inspection', label: 'Ca thanh tra & Giờ giảng', icon: ClipboardCheck },
-    { to: '/consultations', label: 'Duyệt tư vấn 1:1', icon: MessageSquare },
+    { to: '/workspace/support#referrals', label: 'Phiếu phối hợp đào tạo (CSKH)', icon: HelpCircle },
     { to: '/workspace/reports', label: 'Báo cáo đào tạo', icon: FileSpreadsheet },
     { to: '/my/', label: 'Lịch tháng trung tâm', icon: Calendar },
+    { to: '/profile', label: 'Hồ sơ cá nhân', icon: UserRound },
   ];
 
   const studentAffairsExtraLinks = [
-    { to: '/workspace/support#referrals', label: 'Phiếu chuyển chuyên môn CSKH', icon: MessageSquare },
     { to: '/workspace/reports', label: 'Báo cáo học vụ học viên', icon: FileSpreadsheet },
-    { to: '/my/', label: 'Lịch tháng trung tâm', icon: Calendar },
     ...(canViewAdmissions
       ? [{ to: '/workspace/admissions', label: 'Xét duyệt hồ sơ nhập học', icon: ShieldCheck }]
       : []),
+    { to: '/profile', label: 'Hồ sơ cá nhân', icon: UserRound },
   ];
 
   const config: PortalConfig =
@@ -1103,15 +1103,15 @@ export function IuhAcademicShell({
           logoHomeTo: '/',
           logoAriaSubtitle: 'Hệ thống Quản lý Đào tạo',
           roleCaption: 'Quản lý Đào tạo Smart English',
-          bellTo: '/academic/approvals',
-          bellLabel: 'Hàng đợi phê duyệt đào tạo',
+          bellTo: '/academic/session-engagement',
+          bellLabel: 'Đề xuất từ giảng viên chờ duyệt',
           navAriaLabel: 'Điều hướng chính quản lý đào tạo',
           mobileDrawerTitle: 'Điều hướng Quản lý Đào tạo',
           moreMenuLabel: 'Điều phối & Thanh tra',
           primaryLinks: trainingPrimaryLinks,
           extraLinks: trainingExtraLinks,
           footerDescription:
-            'Hệ thống Quản lý Đào tạo Smart English — điều phối chương trình, thời khóa biểu, phòng học, phân công giảng viên, thanh tra ca dạy, duyệt Google Meet và đổi lịch/dạy bù.',
+            'Hệ thống Quản lý Đào tạo Smart English — điều phối chương trình, học phí, lớp học, thời khóa biểu, phòng học, thanh tra ca dạy và phê duyệt đề xuất từ giảng viên (Google Meet, đổi lịch/dạy bù, tư vấn 1:1).',
           footerCol1Title: 'Điều phối đào tạo',
           footerCol1Links: [
             { to: '/workspace', label: 'Tổng quan & Chờ xử lý' },
@@ -1120,12 +1120,11 @@ export function IuhAcademicShell({
             { to: '/calendar', label: 'Lịch toàn trung tâm' },
             { to: '/workspace/reports', label: 'Báo cáo đào tạo' },
           ],
-          footerCol2Title: 'Phê duyệt & Giờ giảng',
+          footerCol2Title: 'Phê duyệt đề xuất & Thanh tra',
           footerCol2Links: [
-            { to: '/academic/approvals', label: 'Duyệt học vụ & Phân công GV' },
-            { to: '/academic/session-engagement', label: 'Duyệt Meet & Nghỉ/Đổi lịch' },
+            { to: '/academic/session-engagement', label: 'Duyệt Meet, Đổi lịch & Điểm danh (GV)' },
+            { to: '/consultations', label: 'Duyệt tư vấn 1:1 (GV)' },
             { to: '/workspace/inspection', label: 'Điều phối thanh tra giảng dạy' },
-            { to: '/consultations', label: 'Điều phối tư vấn 1:1' },
           ],
         }
       : track === 'STUDENT_AFFAIRS'
@@ -1138,7 +1137,7 @@ export function IuhAcademicShell({
             bellLabel: 'Hàng đợi chứng chỉ và đầu vào',
             navAriaLabel: 'Điều hướng chính quản lý học vụ học viên',
             mobileDrawerTitle: 'Điều hướng Học vụ Học viên',
-            moreMenuLabel: 'Hỗ trợ & Hồ sơ',
+            moreMenuLabel: 'Báo cáo & Hồ sơ',
             primaryLinks: studentAffairsPrimaryLinks,
             extraLinks: studentAffairsExtraLinks,
             footerDescription:
@@ -1151,11 +1150,11 @@ export function IuhAcademicShell({
               { to: '/knowledge/workspace', label: 'Thư viện kiến thức TOEIC' },
               { to: '/workspace/reports', label: 'Báo cáo học vụ học viên' },
             ],
-            footerCol2Title: 'Hỗ trợ & Lịch trung tâm',
+            footerCol2Title: 'Hỗ trợ & Hồ sơ',
             footerCol2Links: [
-              { to: '/workspace/support#referrals', label: 'Phiếu chuyển chuyên môn CSKH' },
-              { to: '/calendar', label: 'Lịch toàn trung tâm' },
-              { to: '/my/', label: 'Lịch tháng trung tâm' },
+              { to: '/workspace/support#referrals', label: 'Phiếu hỗ trợ học viên (CSKH)' },
+              { to: '/certificates/lookup', label: 'Tra cứu chứng chỉ công khai' },
+              { to: '/profile', label: 'Hồ sơ cá nhân' },
               ...(canViewAdmissions
                 ? [{ to: '/workspace/admissions', label: 'Xét duyệt hồ sơ nhập học' }]
                 : []),
@@ -1166,8 +1165,8 @@ export function IuhAcademicShell({
             logoHomeTo: '/',
             logoAriaSubtitle: 'Hệ thống Quản trị Đào tạo & Học vụ',
             roleCaption: 'Quản lý học vụ Smart English',
-            bellTo: '/academic/approvals',
-            bellLabel: 'Hàng đợi phê duyệt học vụ',
+            bellTo: '/academic/session-engagement',
+            bellLabel: 'Đề xuất từ giảng viên chờ duyệt',
             navAriaLabel: 'Điều hướng chính quản lý học vụ',
             mobileDrawerTitle: 'Điều hướng học vụ',
             moreMenuLabel: 'Nghiệp vụ & Kiểm tra',
@@ -1198,11 +1197,10 @@ export function IuhAcademicShell({
             ],
             footerCol2Title: 'Phê duyệt & Giám sát',
             footerCol2Links: [
-              { to: '/academic/approvals', label: 'Duyệt học vụ & Phân công GV' },
-              { to: '/academic/session-engagement', label: 'Duyệt Meet & Nghỉ/Đổi lịch' },
+              { to: '/academic/session-engagement', label: 'Duyệt Meet, Đổi lịch & Điểm danh (GV)' },
               { to: '/workspace/inspection', label: 'Điều phối thanh tra giảng dạy' },
               { to: '/workspace/certificates', label: 'Chứng chỉ & Điều kiện hoàn thành' },
-              { to: '/consultations', label: 'Điều phối tư vấn 1:1' },
+              { to: '/consultations', label: 'Duyệt tư vấn 1:1 (GV)' },
               { to: '/knowledge/workspace', label: 'Thư viện kiến thức TOEIC' },
               { to: '/workspace/support#referrals', label: 'Phiếu chuyển chuyên môn CSKH' },
             ],

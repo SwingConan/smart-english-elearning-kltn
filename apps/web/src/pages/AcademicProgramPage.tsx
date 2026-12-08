@@ -62,6 +62,8 @@ function ProgramDetails({ id }: { id: string }) {
     defaultDurationWeeks: 12,
     defaultSessionsCount: 24,
     defaultPeriodsPerSession: 3,
+    defaultPricingType: 'PAID' as 'FREE' | 'PAID',
+    defaultTuitionFeeVnd: 1850000,
   });
 
   const [curriculum, setCurriculum] = useState<CurriculumModule[]>([]);
@@ -93,6 +95,8 @@ function ProgramDetails({ id }: { id: string }) {
       defaultDurationWeeks: p.defaultDurationWeeks ?? 12,
       defaultSessionsCount: p.defaultSessionsCount ?? 24,
       defaultPeriodsPerSession: p.defaultPeriodsPerSession ?? 3,
+      defaultPricingType: p.defaultPricingType ?? 'PAID',
+      defaultTuitionFeeVnd: p.defaultTuitionFeeVnd ?? 1850000,
     });
     setCurriculum(
       (p.modules ?? []).map((m, idx) => ({
@@ -151,13 +155,22 @@ function ProgramDetails({ id }: { id: string }) {
     try {
       await academicApi.write(
         '/programs/' + id,
-        { ...form, reason, expectedUpdatedAt: program.updatedAt },
+        {
+          ...form,
+          defaultTuitionFeeVnd:
+            form.defaultPricingType === 'FREE' ? 0 : Number(form.defaultTuitionFeeVnd) || 0,
+          reason:
+            reason.trim().length >= 10
+              ? reason.trim()
+              : 'Cập nhật thông tin và học phí chuẩn của chương trình đào tạo',
+          expectedUpdatedAt: program.updatedAt,
+        },
         'PATCH',
       );
       const p = await academicApi.program(id);
       syncProgramState(p);
       setReason('');
-      setNotice('Đã lưu thông tin khóa học.');
+      setNotice('Đã lưu thông tin và mức học phí chuẩn của khóa học.');
     } catch {
       setError(
         'Không thể lưu thông tin. Dữ liệu có thể đã thay đổi, vui lòng tải lại trang và thử lại.',
@@ -239,7 +252,10 @@ function ProgramDetails({ id }: { id: string }) {
         ...(cls.defaultRoomId ? { defaultRoomId: cls.defaultRoomId } : {}),
         ...(cls.instructorId ? { instructorId: cls.instructorId } : {}),
         autoInitSections: cls.autoInitSections,
-        reason: cls.reason,
+        reason:
+          cls.reason.trim().length >= 10
+            ? cls.reason.trim()
+            : 'Mở lớp học mới trực tiếp từ chương trình đào tạo',
       };
       const c = await academicApi.write<AcademicClass>('/classes', payload);
       navigate('/academic/classes/' + c.id);
@@ -297,13 +313,15 @@ function ProgramDetails({ id }: { id: string }) {
                 )}
                 <span>· {curriculum.length} học phần</span>
                 <span>· {classes.length} lớp học</span>
+                {program.defaultPricingType && (
+                  <span className="font-semibold text-[#2f5d1e]">
+                    · Học phí chuẩn:{' '}
+                    {program.defaultPricingType === 'FREE'
+                      ? 'Miễn phí'
+                      : `${new Intl.NumberFormat('vi-VN').format(program.defaultTuitionFeeVnd ?? 0)} VND`}
+                  </span>
+                )}
               </div>
-              <Link
-                to={'/academic/programs/' + id + '/versions'}
-                className="mt-2 inline-block text-xs font-semibold text-indigo-700 hover:underline"
-              >
-                Xem lịch sử &amp; phiên bản chương trình →
-              </Link>
             </div>
             {canManage && (
               <div className="flex flex-wrap gap-2">
@@ -352,44 +370,44 @@ function ProgramDetails({ id }: { id: string }) {
           {activeTab === 'curriculum' && (
             <>
               <details
-                open={program.editable}
+                open
                 className="rounded-xl border border-slate-200 bg-white p-5"
               >
                 <summary className="cursor-pointer select-none text-sm font-bold text-slate-800">
-                  Thông tin chung &amp; định hướng chương trình{' '}
+                  Thông tin chung &amp; Học phí chuẩn chương trình{' '}
                   <span className="ml-2 font-normal text-xs text-slate-500">
-                    ({program.editable ? 'Đang mở chỉnh sửa bản nháp' : 'Thông tin định danh đã khóa do chương trình đã công bố / có lớp — nhấn để xem'})
+                    (Áp dụng trực tiếp — nhấn để mở/thu gọn)
                   </span>
                 </summary>
                 <form
                   className="mt-4 grid gap-4 md:grid-cols-2"
                   onSubmit={(e) => void update(e)}
                 >
-                  <label>
+                  <label className="text-sm font-semibold text-slate-700">
                     Tên chương trình
                     <input
-                      className={control + ' block w-full'}
+                      className={control + ' mt-1 block w-full font-normal'}
                       required
-                      disabled={!program.editable || busy}
+                      disabled={!canManage || busy}
                       value={form.title}
                       onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
                     />
                   </label>
-                  <label>
+                  <label className="text-sm font-semibold text-slate-700">
                     Trình độ
                     <input
-                      className={control + ' block w-full'}
+                      className={control + ' mt-1 block w-full font-normal'}
                       required
-                      disabled={!program.editable || busy}
+                      disabled={!canManage || busy}
                       value={form.level}
                       onChange={(e) => setForm((f) => ({ ...f, level: e.target.value }))}
                     />
                   </label>
-                  <label>
+                  <label className="text-sm font-semibold text-slate-700">
                     Kỹ năng
                     <select
-                      className={control + ' block w-full'}
-                      disabled={!program.editable || busy}
+                      className={control + ' mt-1 block w-full font-normal'}
+                      disabled={!canManage || busy}
                       value={form.skillScope}
                       onChange={(e) => setForm((f) => ({ ...f, skillScope: e.target.value }))}
                     >
@@ -400,33 +418,116 @@ function ProgramDetails({ id }: { id: string }) {
                       ))}
                     </select>
                   </label>
-                  <label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="text-xs font-semibold text-slate-700">
+                      Số tuần
+                      <input
+                        type="number"
+                        min={1}
+                        max={104}
+                        disabled={!canManage || busy}
+                        className={control + ' mt-1 block w-full font-normal'}
+                        value={form.defaultDurationWeeks}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            defaultDurationWeeks: Number(e.target.value) || 12,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">
+                      Số buổi
+                      <input
+                        type="number"
+                        min={1}
+                        max={500}
+                        disabled={!canManage || busy}
+                        className={control + ' mt-1 block w-full font-normal'}
+                        value={form.defaultSessionsCount}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            defaultSessionsCount: Number(e.target.value) || 24,
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">
+                      Tiết/buổi
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        disabled={!canManage || busy}
+                        className={control + ' mt-1 block w-full font-normal'}
+                        value={form.defaultPeriodsPerSession}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            defaultPeriodsPerSession: Number(e.target.value) || 3,
+                          }))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <label className="text-sm font-semibold text-slate-700">
+                    Loại học phí chuẩn
+                    <select
+                      className={control + ' mt-1 block w-full font-normal'}
+                      disabled={!canManage || busy}
+                      value={form.defaultPricingType}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          defaultPricingType: e.target.value as 'FREE' | 'PAID',
+                          defaultTuitionFeeVnd:
+                            e.target.value === 'FREE' ? 0 : f.defaultTuitionFeeVnd || 1850000,
+                        }))
+                      }
+                    >
+                      <option value="PAID">Có học phí</option>
+                      <option value="FREE">Miễn phí (0 VND)</option>
+                    </select>
+                  </label>
+                  <label className="text-sm font-semibold text-slate-700">
+                    Học phí chuẩn mặc định (VND)
+                    <input
+                      type="number"
+                      min={form.defaultPricingType === 'FREE' ? 0 : 1}
+                      max={1000000000}
+                      disabled={!canManage || busy || form.defaultPricingType === 'FREE'}
+                      required={form.defaultPricingType === 'PAID'}
+                      className={
+                        control +
+                        ' mt-1 block w-full font-normal disabled:bg-slate-100 disabled:text-slate-400'
+                      }
+                      value={form.defaultTuitionFeeVnd}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, defaultTuitionFeeVnd: Number(e.target.value) }))
+                      }
+                    />
+                  </label>
+                  <label className="text-sm font-semibold text-slate-700 md:col-span-2">
                     Mô tả và định hướng
                     <textarea
-                      className={control + ' block w-full'}
-                      disabled={!program.editable || busy}
+                      rows={2}
+                      className={control + ' mt-1 block w-full font-normal'}
+                      disabled={!canManage || busy}
                       value={form.description}
                       onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
                     />
                   </label>
-                  {program.editable && (
-                    <>
-                      <label>
-                        Lý do thay đổi
-                        <textarea
-                          className={control + ' block w-full'}
-                          required
-                          minLength={10}
-                          value={reason}
-                          onChange={(e) => setReason(e.target.value)}
-                        />
-                      </label>
-                      <div className="flex items-end">
-                        <button className={control + ' font-semibold'} disabled={busy}>
-                          Lưu chương trình nháp
-                        </button>
-                      </div>
-                    </>
+                  {canManage && (
+                    <div className="flex justify-end md:col-span-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-[#76a35e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#658f4f] disabled:opacity-60"
+                        disabled={busy}
+                      >
+                        Lưu thông tin &amp; Học phí
+                      </button>
+                    </div>
                   )}
                 </form>
               </details>
@@ -898,22 +999,26 @@ function ProgramDetails({ id }: { id: string }) {
                       </select>
                     </label>
                     <label>
-                      Loại học phí nháp
+                      Loại học phí
                       <select
                         className={control + ' block w-full'}
                         value={cls.pricingType}
                         onChange={(e) =>
-                          setCls((f) => ({ ...f, pricingType: e.target.value, tuitionFeeVnd: 0 }))
+                          setCls((f) => ({
+                            ...f,
+                            pricingType: e.target.value,
+                            tuitionFeeVnd: e.target.value === 'FREE' ? 0 : program.defaultTuitionFeeVnd ?? 1850000,
+                          }))
                         }
                       >
-                        <option value="FREE">Miễn phí</option>
+                        <option value="FREE">Miễn phí (0 VND)</option>
                         <option value="PAID">Có học phí</option>
                       </select>
                     </label>
                     <label>
-                      Học phí nháp (VND)
+                      Học phí lớp học (VND)
                       <input
-                        className={control + ' block w-full'}
+                        className={control + ' block w-full disabled:bg-slate-100 disabled:text-slate-400'}
                         type="number"
                         disabled={cls.pricingType === 'FREE'}
                         min={cls.pricingType === 'FREE' ? 0 : 1}
@@ -932,20 +1037,13 @@ function ProgramDetails({ id }: { id: string }) {
                       />
                       Tự động khởi tạo sẵn các Học phần LMS từ khung chương trình cho giảng viên
                     </label>
-                    <label className="md:col-span-2">
-                      Lý do tạo lớp
-                      <textarea
-                        className={control + ' block w-full'}
-                        required
-                        minLength={10}
-                        maxLength={500}
-                        value={cls.reason}
-                        onChange={(e) => setCls((f) => ({ ...f, reason: e.target.value }))}
-                      />
-                    </label>
-                    <div className="md:col-span-2">
-                      <button className={control + ' bg-[#76a35e] text-white font-semibold border-[#76a35e]'} disabled={busy}>
-                        Tạo lớp nháp
+                    <div className="md:col-span-2 flex justify-end">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-[#76a35e] px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#658f4f] disabled:opacity-60"
+                        disabled={busy}
+                      >
+                        Tạo lớp học
                       </button>
                     </div>
                   </form>

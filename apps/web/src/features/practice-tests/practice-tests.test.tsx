@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext, type AuthContextValue } from '@/features/auth/auth-context';
 import { ToastProvider } from '@/components/ui/Feedback';
 import { PracticeTestsPage } from '@/pages/PracticeTestsPage';
+import { PracticeTestAttemptPage } from '@/pages/PracticeTestAttemptPage';
 import { PracticeTestResultPage } from '@/pages/PracticeTestResultPage';
 
 function renderWithStudent(ui: React.ReactNode, route = '/practice-tests') {
@@ -230,5 +231,117 @@ describe('PracticeTests feature UI', () => {
     // Switching to ALL shows Q1 too
     fireEvent.click(screen.getByRole('button', { name: /Tất cả câu/i }));
     await waitFor(() => expect(screen.getByText('Question 1')).toBeInTheDocument());
+  });
+
+  it('shows dedicated Part 1 Directions screen first and hides Question 1 photo/options until Directions finish or are skipped', async () => {
+    vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+    vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            attemptId: 'att-live-1',
+            testId: '91000000-0000-4000-8000-000000000001',
+            title: 'TOEIC Practice Test 1 — Full 200 câu L&R',
+            status: 'IN_PROGRESS',
+            startedAt: '2026-11-28T00:00:00.000Z',
+            listeningGroupsCount: 1,
+            state: {
+              phase: 'LISTENING',
+              listeningGroupIndex: 0,
+              readingRemainingSeconds: 4500,
+              markedQuestionIds: [],
+            },
+            groups: [
+              {
+                id: 'grp-p1-q1',
+                groupIndex: 0,
+                part: 1,
+                skill: 'LISTENING',
+                taskCode: 'TOEIC_PART_1',
+                title: 'Part 1 · Câu 1',
+                instructions: 'Listen and choose the statement that best describes what you see in the picture.',
+                audioUrl: '/api/v2/practice-tests/media/test-1/audio/g001_q001-001.mp3',
+                audioStartSec: 99.5,
+                audioEndSec: null,
+                partDirections: {
+                  part: 1,
+                  title: 'Part 1 · Photographs (Mô tả tranh)',
+                  subtitle: 'Hướng dẫn làm bài Câu 1–6',
+                  directionsEn: 'For each question in this part, you will hear four statements about a picture in your test book.',
+                  directionsVi: 'Hình ảnh câu hỏi thật sẽ chỉ xuất hiện sau khi băng đọc xong phần hướng dẫn này.',
+                  exampleNote: 'Ví dụ minh họa trong băng hướng dẫn: câu (C) mô tả đúng nhất.',
+                  audioUrl: '/api/v2/practice-tests/media/test-1/audio/g001_q001-001.mp3',
+                  audioStartSec: 0,
+                  audioEndSec: 99.5,
+                },
+                images: [
+                  {
+                    id: 'img-q1',
+                    url: '/api/v2/practice-tests/media/test-1/images/p1_q001.webp',
+                    altText: 'Ảnh Câu 1 thật',
+                  },
+                ],
+                questions: [
+                  {
+                    testQuestionId: 'tq-1',
+                    questionNumber: 1,
+                    content: 'Question 1 — Listen and choose the statement (A), (B), (C), or (D) that best describes the picture.',
+                    selectedOptionIds: [],
+                    options: [
+                      { id: 'opt-a', label: 'A', content: '(A)' },
+                      { id: 'opt-b', label: 'B', content: '(B)' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const auth: AuthContextValue = {
+      user: {
+        id: 'student-1',
+        fullName: 'Nguyễn Minh Anh',
+        email: 'anh@example.test',
+        role: 'STUDENT',
+        status: 'ACTIVE',
+      },
+      isLoading: false,
+      error: null,
+      login: vi.fn(),
+      register: vi.fn(),
+      logout: vi.fn(),
+      refreshUser: vi.fn(),
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/practice-tests/attempts/att-live-1']}>
+        <AuthContext.Provider value={auth}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/practice-tests/attempts/:attemptId" element={<PracticeTestAttemptPage />} />
+            </Routes>
+          </ToastProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Bắt đầu phát Audio Phần Nghe/i }));
+
+    // Directions screen is shown; Question 1's real photo & question stem are strictly hidden!
+    expect(await screen.findByText(/Part 1 · Photographs \(Mô tả tranh\)/i)).toBeInTheDocument();
+    expect(screen.queryByAltText('Ảnh Câu 1 thật')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Question 1 — Listen and choose/i)).not.toBeInTheDocument();
+
+    // Skipping or finishing Directions reveals Question 1 with its own photo and options
+    fireEvent.click(screen.getByRole('button', { name: /Bỏ qua hướng dẫn/i }));
+    expect(await screen.findByAltText('Ảnh Câu 1 thật')).toBeInTheDocument();
+    expect(screen.getByText(/Question 1 — Listen and choose/i)).toBeInTheDocument();
   });
 });

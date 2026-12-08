@@ -37,7 +37,7 @@ function OfferingCard({ offering }: { offering: PlacementRecommendationOffering 
     <li className="rounded-2xl border border-slate-200 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">{offering.code}</p><h4 className="mt-1 font-bold text-slate-950">{offering.name}</h4></div>
-        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold">{enrolled ? 'Đã đăng ký' : pending ? 'Chờ thanh toán' : stateLabel[offering.registrationState]}</span>
+        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold">{enrolled ? 'Đã đăng ký' : pending ? 'Chờ thanh toán' : stateLabel[offering.registrationState]}</span>
       </div>
       <div className="mt-3 grid gap-2 text-sm text-slate-600 sm:grid-cols-2">
         <p><CalendarDays className="mr-1 inline" size={15} />{date(offering.classStart)} – {date(offering.classEnd)}</p>

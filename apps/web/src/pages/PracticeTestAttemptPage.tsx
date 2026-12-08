@@ -43,13 +43,17 @@ export function PracticeTestAttemptPage() {
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
   const [markedIds, setMarkedIds] = useState<Set<string>>(new Set());
 
-  // Authentic Listening single-play lock state
+  // Authentic Listening single-play lock state + separated Part Directions step
   const [audioStarted, setAudioStarted] = useState(false);
   const [audioProgress, setAudioProgress] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [transitionCountdown, setTransitionCountdown] = useState<number | null>(null);
   const [audioBlockedError, setAudioBlockedError] = useState(false);
+  const [completedDirectionsGroupIds, setCompletedDirectionsGroupIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const segmentCompletedRef = useRef(false);
 
   // Server-authoritative Reading timer
   const [readingSecondsLeft, setReadingSecondsLeft] = useState(75 * 60);
@@ -108,6 +112,37 @@ export function PracticeTestAttemptPage() {
     listeningGroups[Math.min(listeningIndex, Math.max(0, listeningGroups.length - 1))];
   const activeReadingGroup: PracticeAttemptGroup | undefined = readingGroups[readingGroupOffset];
 
+  const activePartDirections = activeListeningGroup?.partDirections ?? null;
+  const isDirectionsStep = Boolean(
+    activeListeningGroup &&
+      activePartDirections &&
+      !completedDirectionsGroupIds.has(activeListeningGroup.id),
+  );
+
+  const activeClipUrl = isDirectionsStep
+    ? activePartDirections?.audioUrl ?? null
+    : activeListeningGroup?.audioUrl ?? null;
+  const activeClipStartSec = isDirectionsStep
+    ? activePartDirections?.audioStartSec ?? 0
+    : activeListeningGroup?.audioStartSec ?? 0;
+  const activeClipEndSec = isDirectionsStep
+    ? activePartDirections?.audioEndSec ?? null
+    : activeListeningGroup?.audioEndSec ?? null;
+
+  const completeDirectionsStep = useCallback((groupId: string) => {
+    const el = audioRef.current;
+    if (el) {
+      el.pause();
+    }
+    setTransitionCountdown(null);
+    setCompletedDirectionsGroupIds((prev) => {
+      if (prev.has(groupId)) return prev;
+      const next = new Set(prev);
+      next.add(groupId);
+      return next;
+    });
+  }, []);
+
   const handleSelectOption = useCallback(
     async (testQuestionId: string, optionId: string) => {
       if (!attemptId) return;
@@ -155,15 +190,30 @@ export function PracticeTestAttemptPage() {
     }
   }, [attemptId, navigate, submitting]);
 
-  // Strict Listening auto-play sequence
+  // Strict Listening auto-play sequence (handles both Part Directions clip and trimmed Question clip)
   useEffect(() => {
-    if (phase !== 'LISTENING' || !audioStarted || !activeListeningGroup?.audioUrl) return;
+    if (phase !== 'LISTENING' || !audioStarted || !activeClipUrl) return;
     const el = audioRef.current;
     if (!el) return;
 
-    setAudioProgress(0);
-    setAudioDuration(0);
+    segmentCompletedRef.current = false;
+    setAudioProgress(activeClipStartSec);
+    setAudioDuration(
+      activeClipEndSec !== null
+        ? Math.max(0, activeClipEndSec - activeClipStartSec)
+        : Number.isFinite(el.duration) && el.duration > activeClipStartSec
+          ? el.duration - activeClipStartSec
+          : 0,
+    );
     setAudioBlockedError(false);
+
+    try {
+      if (Math.abs(el.currentTime - activeClipStartSec) > 0.3) {
+        el.currentTime = activeClipStartSec;
+      }
+    } catch {
+      // Metadata not yet loaded; onLoadedMetadata will position currentTime
+    }
 
     const playPromise = el.play();
     if (playPromise) {
@@ -171,7 +221,16 @@ export function PracticeTestAttemptPage() {
         setAudioBlockedError(true);
       });
     }
-  }, [phase, audioStarted, listeningIndex, activeListeningGroup?.audioUrl]);
+  }, [
+    phase,
+    audioStarted,
+    listeningIndex,
+    activeListeningGroup?.id,
+    isDirectionsStep,
+    activeClipUrl,
+    activeClipStartSec,
+    activeClipEndSec,
+  ]);
 
   // Auto-advance timer after current listening track finishes
   useEffect(() => {
@@ -379,44 +438,114 @@ export function PracticeTestAttemptPage() {
                 <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
                   <audio
                     ref={audioRef}
-                    src={activeListeningGroup.audioUrl ?? undefined}
+                    src={activeClipUrl ?? undefined}
                     preload="auto"
-                    onTimeUpdate={(e) => setAudioProgress(e.currentTarget.currentTime)}
-                    onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
-                    onEnded={() => setTransitionCountdown(TRANSITION_DELAY_SECONDS)}
+                    onLoadedMetadata={(e) => {
+                      const rawDur = Number.isFinite(e.currentTarget.duration)
+                        ? e.currentTarget.duration
+                        : 0;
+                      if (
+                        activeClipStartSec > 0 &&
+                        Math.abs(e.currentTarget.currentTime - activeClipStartSec) > 0.3
+                      ) {
+                        e.currentTarget.currentTime = activeClipStartSec;
+                      }
+                      const effectiveDur =
+                        activeClipEndSec !== null
+                          ? Math.max(0, activeClipEndSec - activeClipStartSec)
+                          : Math.max(0, rawDur - activeClipStartSec);
+                      setAudioDuration(effectiveDur);
+                    }}
+                    onTimeUpdate={(e) => {
+                      const cur = e.currentTarget.currentTime;
+                      setAudioProgress(cur);
+                      if (
+                        activeClipEndSec !== null &&
+                        cur >= activeClipEndSec &&
+                        !segmentCompletedRef.current
+                      ) {
+                        segmentCompletedRef.current = true;
+                        e.currentTarget.pause();
+                        if (isDirectionsStep && activeListeningGroup) {
+                          completeDirectionsStep(activeListeningGroup.id);
+                        } else {
+                          setTransitionCountdown(TRANSITION_DELAY_SECONDS);
+                        }
+                      }
+                    }}
+                    onEnded={() => {
+                      if (segmentCompletedRef.current) return;
+                      segmentCompletedRef.current = true;
+                      if (isDirectionsStep && activeListeningGroup) {
+                        completeDirectionsStep(activeListeningGroup.id);
+                      } else {
+                        setTransitionCountdown(TRANSITION_DELAY_SECONDS);
+                      }
+                    }}
                   />
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="grid size-10 place-items-center rounded-xl bg-[#eef5ea] text-[#4d7439]">
-                        <Volume2 className="h-5 w-5 animate-pulse" aria-hidden="true" />
-                      </span>
-                      <div>
-                        <p className="text-sm font-bold text-slate-900">
-                          {activeListeningGroup.title}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {transitionCountdown !== null
-                            ? `Đã nghe xong — tự động chuyển câu sau ${transitionCountdown}s...`
-                            : 'Đang phát tự động (1 lần duy nhất · Không tua/nghe lại)'}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="font-mono text-xs font-semibold text-slate-600">
-                      {formatTimer(audioProgress)} /{' '}
-                      {audioDuration > 0 ? formatTimer(audioDuration) : '--:--'}
-                    </span>
-                  </div>
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-[#76a35e] transition-all duration-300"
-                      style={{
-                        width:
-                          audioDuration > 0
-                            ? `${Math.min(100, (audioProgress / audioDuration) * 100)}%`
-                            : '0%',
-                      }}
-                    />
-                  </div>
+                  {(() => {
+                    const clipElapsed = Math.max(0, audioProgress - activeClipStartSec);
+                    const clipTotal =
+                      audioDuration > 0
+                        ? audioDuration
+                        : activeClipEndSec !== null
+                          ? Math.max(0, activeClipEndSec - activeClipStartSec)
+                          : 0;
+                    const clampedElapsed =
+                      clipTotal > 0 ? Math.min(clipTotal, clipElapsed) : clipElapsed;
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3">
+                            <span className="grid size-10 place-items-center rounded-xl bg-[#eef5ea] text-[#4d7439]">
+                              <Volume2 className="h-5 w-5 animate-pulse" aria-hidden="true" />
+                            </span>
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">
+                                {isDirectionsStep && activePartDirections
+                                  ? `Part ${activePartDirections.part} · Hướng dẫn làm bài (Directions)`
+                                  : activeListeningGroup.title}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {transitionCountdown !== null
+                                  ? `Đã nghe xong — tự động chuyển câu sau ${transitionCountdown}s...`
+                                  : isDirectionsStep
+                                    ? 'Đang đọc hướng dẫn đầu phần thi — câu hỏi thật sẽ mở ngay khi kết thúc hướng dẫn'
+                                    : 'Đang phát tự động (1 lần duy nhất · Không tua/nghe lại)'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {isDirectionsStep && activeListeningGroup && (
+                              <button
+                                type="button"
+                                onClick={() => completeDirectionsStep(activeListeningGroup.id)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-[#76a35e] hover:bg-[#eef5ea] hover:text-[#2d4a1e]"
+                              >
+                                Bỏ qua hướng dẫn
+                                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            <span className="font-mono text-xs font-semibold text-slate-600">
+                              {formatTimer(clampedElapsed)} /{' '}
+                              {clipTotal > 0 ? formatTimer(clipTotal) : '--:--'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-[#76a35e] transition-all duration-300"
+                            style={{
+                              width:
+                                clipTotal > 0
+                                  ? `${Math.min(100, (clampedElapsed / clipTotal) * 100)}%`
+                                  : '0%',
+                            }}
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
                   {audioBlockedError && (
                     <div className="mt-3 flex items-center justify-between rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
                       <span>Trình duyệt tạm chặn tự phát âm thanh. Bấm nút bên phải để phát tiếp.</span>
@@ -434,90 +563,131 @@ export function PracticeTestAttemptPage() {
                   )}
                 </section>
 
-                {/* Listening Group Content: Graphic/Photo + Questions */}
-                <div
-                  className={`grid gap-6 ${
-                    activeListeningGroup.images.length > 0 ? 'lg:grid-cols-12' : ''
-                  }`}
-                >
-                  {activeListeningGroup.images.length > 0 && (
-                    <div className="space-y-4 lg:col-span-6">
-                      {activeListeningGroup.images.map((img) => (
-                        <div
-                          key={img.id}
-                          className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-xs"
-                        >
-                          <img
-                            src={img.url}
-                            alt={img.altText}
-                            className="mx-auto max-h-[520px] w-full rounded-lg object-contain"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setZoomedImage({ url: img.url, alt: img.altText })}
-                            className="absolute right-4 bottom-4 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2.5 py-1 text-xs font-semibold text-white opacity-90 hover:bg-slate-900"
-                          >
-                            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Phóng to
-                          </button>
-                        </div>
-                      ))}
+                {/* Dedicated Part Directions Screen vs Real Question Content */}
+                {isDirectionsStep && activePartDirections ? (
+                  <section className="rounded-2xl border border-[#76a35e]/35 bg-white p-6 shadow-xs sm:p-8">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#eef5ea] px-3 py-1 text-xs font-extrabold uppercase tracking-wide text-[#355924]">
+                          <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                          {activePartDirections.subtitle}
+                        </span>
+                        <h2 className="mt-2 text-lg font-extrabold text-slate-900 sm:text-xl">
+                          {activePartDirections.title}
+                        </h2>
+                      </div>
                     </div>
-                  )}
 
+                    <div className="mt-5 space-y-4">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+                        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Directions (ETS Standard)
+                        </p>
+                        <p className="mt-1.5 text-sm leading-7 text-slate-800">
+                          {activePartDirections.directionsEn}
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-[#cde0c2] bg-[#f6faf3] p-4">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#355924]">
+                          Tóm tắt quy tắc làm bài
+                        </p>
+                        <p className="mt-1.5 text-sm leading-6 text-slate-700">
+                          {activePartDirections.directionsVi}
+                        </p>
+                        {activePartDirections.exampleNote && (
+                          <p className="mt-2.5 rounded-lg bg-white/90 px-3 py-2 text-xs font-medium text-slate-600">
+                            {activePartDirections.exampleNote}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </section>
+                ) : (
                   <div
-                    className={`space-y-4 ${
-                      activeListeningGroup.images.length > 0 ? 'lg:col-span-6' : ''
+                    className={`grid gap-6 ${
+                      activeListeningGroup.images.length > 0 ? 'lg:grid-cols-12' : ''
                     }`}
                   >
-                    {activeListeningGroup.instructions && (
-                      <p className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600">
-                        {activeListeningGroup.instructions}
-                      </p>
+                    {activeListeningGroup.images.length > 0 && (
+                      <div className="space-y-4 lg:col-span-6">
+                        {activeListeningGroup.images.map((img) => (
+                          <div
+                            key={img.id}
+                            className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-xs"
+                          >
+                            <img
+                              src={img.url}
+                              alt={img.altText}
+                              className="mx-auto max-h-[520px] w-full rounded-lg object-contain"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setZoomedImage({ url: img.url, alt: img.altText })}
+                              className="absolute right-4 bottom-4 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2.5 py-1 text-xs font-semibold text-white opacity-90 hover:bg-slate-900"
+                            >
+                              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Phóng to
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
-                    {activeListeningGroup.questions.map((q) => (
-                      <article
-                        key={q.testQuestionId}
-                        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
-                      >
-                        <p className="text-xs font-bold uppercase tracking-wide text-[#4d7439]">
-                          Câu {q.questionNumber}
+
+                    <div
+                      className={`space-y-4 ${
+                        activeListeningGroup.images.length > 0 ? 'lg:col-span-6' : ''
+                      }`}
+                    >
+                      {activeListeningGroup.instructions && (
+                        <p className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600">
+                          {activeListeningGroup.instructions}
                         </p>
-                        <h3 className="mt-1.5 text-sm font-semibold leading-6 text-slate-900 sm:text-base">
-                          {q.content}
-                        </h3>
-                        <div className="mt-3.5 space-y-2">
-                          {q.options.map((opt) => {
-                            const selected = (answers[q.testQuestionId] ?? []).includes(opt.id);
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => void handleSelectOption(q.testQuestionId, opt.id)}
-                                className={`flex w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
-                                  selected
-                                    ? 'border-[#5e8848] bg-[#eef5ea] font-semibold text-[#2d4a1e]'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <span
-                                  className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-xs font-bold ${
+                      )}
+                      {activeListeningGroup.questions.map((q) => (
+                        <article
+                          key={q.testQuestionId}
+                          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                        >
+                          <p className="text-xs font-bold uppercase tracking-wide text-[#4d7439]">
+                            Câu {q.questionNumber}
+                          </p>
+                          <h3 className="mt-1.5 text-sm font-semibold leading-6 text-slate-900 sm:text-base">
+                            {q.content}
+                          </h3>
+                          <div className="mt-3.5 space-y-2">
+                            {q.options.map((opt) => {
+                              const selected = (answers[q.testQuestionId] ?? []).includes(opt.id);
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => void handleSelectOption(q.testQuestionId, opt.id)}
+                                  className={`flex w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left text-sm transition ${
                                     selected
-                                      ? 'border-[#4d7439] bg-[#4d7439] text-white'
-                                      : 'border-slate-300 text-slate-600'
+                                      ? 'border-[#5e8848] bg-[#eef5ea] font-semibold text-[#2d4a1e]'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                                   }`}
                                 >
-                                  {opt.label}
-                                </span>
-                                <span className="leading-6">{opt.content}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </article>
-                    ))}
+                                  <span
+                                    className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-xs font-bold ${
+                                      selected
+                                        ? 'border-[#4d7439] bg-[#4d7439] text-white'
+                                        : 'border-slate-300 text-slate-600'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </span>
+                                  <span className="leading-6">{opt.content}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
           </div>

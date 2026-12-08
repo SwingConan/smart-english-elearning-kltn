@@ -26,6 +26,7 @@ const MODALITY_TAG: Record<string, string> = {
 export function InstructorRequestsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlClassId = searchParams.get('classId') ?? '';
+  const urlSessionId = searchParams.get('sessionId') ?? '';
   const tab = searchParams.get('tab') === 'schedule' ? 'schedule' : 'meet';
 
   const [classes, setClasses] = useState<InstructorClass[]>([]);
@@ -81,7 +82,11 @@ export function InstructorRequestsPage() {
         if (!active) return;
         const rows = res.data ?? [];
         setSessions(rows);
-        setSelectedSessionId(rows[0]?.id ?? '');
+        if (urlSessionId && rows.some((r) => r.id === urlSessionId)) {
+          setSelectedSessionId(urlSessionId);
+        } else {
+          setSelectedSessionId(rows[0]?.id ?? '');
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -94,7 +99,7 @@ export function InstructorRequestsPage() {
     return () => {
       active = false;
     };
-  }, [selectedClassId]);
+  }, [selectedClassId, urlSessionId]);
 
   const currentClass = classes.find((c) => c.id === selectedClassId);
 
@@ -105,10 +110,10 @@ export function InstructorRequestsPage() {
           <h1 className="text-2xl font-bold text-[#e66f2b] sm:text-[26px]">
             {tab === 'schedule'
               ? 'Đề nghị nghỉ dạy, đổi lịch & dạy bù'
-              : 'Đề nghị duyệt Google Meet & Điểm danh buổi'}
+              : 'Đề nghị duyệt link Google Meet buổi học'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Chọn lớp và buổi học để gửi link Google Meet, mở điểm danh hoặc xin đổi lịch.
+            Chọn lớp và buổi học để gửi link Google Meet trực tuyến hoặc đề nghị nghỉ dạy, đổi lịch, dạy bù.
           </p>
         </div>
         {currentClass && (

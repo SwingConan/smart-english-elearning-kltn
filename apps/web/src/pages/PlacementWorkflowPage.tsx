@@ -492,16 +492,25 @@ function WorkflowHome() {
                   onClick={() => {
                     try {
                       const parsed = JSON.parse(body);
+                      const approveSelfCap =
+                        'placement.' +
+                        { SOURCE_TIMING: 'source', RUBRIC: 'rubric', CRITERIA: 'criteria' }[kind] +
+                        '.approve';
                       void req
-                        .send('/policies', {
+                        .send<{ id?: string }>('/policies', {
                           kind,
                           mode,
                           ...(kind === 'CRITERIA' ? {} : { sourceId: source }),
                           body: parsed,
                           reason: policyReason,
                         })
-                        .then((r) => {
+                        .then(async (r) => {
                           if (r) {
+                            if (r.id && config.permissions[approveSelfCap]) {
+                              await req.send('/policies/' + r.id + '/approve', {
+                                reason: policyReason,
+                              });
+                            }
                             setBody('');
                             void Promise.resolve().then(load);
                           }
@@ -511,7 +520,13 @@ function WorkflowHome() {
                     }
                   }}
                 >
-                  Tạo bản nháp mới
+                  {config.permissions[
+                    'placement.' +
+                      { SOURCE_TIMING: 'source', RUBRIC: 'rubric', CRITERIA: 'criteria' }[kind] +
+                      '.approve'
+                  ]
+                    ? 'Ban hành & Áp dụng cấu hình'
+                    : 'Lưu bản nháp gửi Học vụ duyệt'}
                 </button>
                 {note && <p role="status" className="text-xs text-amber-800">{note}</p>}
               </div>
@@ -604,7 +619,7 @@ function WorkflowHome() {
                 Các lượt thi trong phạm vi của bạn ({filteredQueue.length}/{queue.length})
               </h2>
               <p className="text-xs text-slate-600">
-                Bài Listening &amp; Reading được chấm tự động sau khi nộp; bài 4 kỹ năng cần phân công giảng viên chấm Nói/Viết và công bố độc lập.
+                Bài Listening &amp; Reading được chấm tự động ngay sau khi nộp; bài 4 kỹ năng cần phân công giảng viên chấm Nói/Viết trước khi Học vụ xác nhận công bố kết quả.
               </p>
             </div>
             {queue.length > 0 && config.role !== 'STUDENT' && (
@@ -803,7 +818,9 @@ function SittingExam({ id }: { id: string }) {
         e.phase === 'SUBMITTED'
           ? 'SUBMITTED_PENDING_REVIEW'
           : e.phase === 'BLOCKED_REVIEW'
-            ? 'BLOCKED_REVIEW'
+            ? e.internalAssessment
+              ? null
+              : 'BLOCKED_REVIEW'
             : 'IN_PROGRESS',
       );
       received.current = {
@@ -936,7 +953,7 @@ function SittingExam({ id }: { id: string }) {
                 WRITING: 'Viết',
                 BREAK: 'Nghỉ giữa phần',
                 SUBMITTED: 'Đã nộp bài',
-                BLOCKED_REVIEW: 'Cần hỗ trợ',
+                BLOCKED_REVIEW: exam.internalAssessment ? 'Đã đóng phiên' : 'Cần hỗ trợ',
               }[exam.phase] ?? exam.phase}
               {['SPEAKING', 'WRITING'].includes(exam.phase) ? ` · Bài ${exam.taskIndex + 1}` : ''}
             </span>
@@ -996,16 +1013,42 @@ function SittingExam({ id }: { id: string }) {
       {terminal ? (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
           <h2 className="text-xl font-bold text-slate-900">
-            {exam.phase === 'SUBMITTED' ? 'Đã nộp bài thành công' : 'Cần học vụ kiểm tra'}
+            {exam.phase === 'SUBMITTED'
+              ? 'Đã nộp bài thành công'
+              : exam.internalAssessment
+                ? exam.blockedReason === 'SUPERSEDED_BY_LEARNER_NEW_ATTEMPT'
+                  ? 'Phiên làm bài này đã được thay thế'
+                  : 'Phiên làm bài trước đã hết thời gian'
+                : 'Cần học vụ kiểm tra'}
           </h2>
           {exam.blockedReason && (
-            <div className="space-y-2 text-sm text-slate-700">
-              <p>
-                Chưa nộp, không tự chấm 0 — bài làm đã được giữ lại để học vụ kiểm tra lý do:{' '}
-                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-900">
-                  {exam.blockedReason}
-                </code>
-              </p>
+            <div className="space-y-3 text-sm text-slate-700">
+              {exam.internalAssessment ? (
+                <>
+                  <p className="leading-6">
+                    {exam.blockedReason === 'ORIGINAL_NEXT_WINDOW_ELAPSED'
+                      ? 'Lượt kiểm tra trước đó đã quá thời gian làm bài quy định nên hệ thống tự động đóng phiên (các câu đã lưu vẫn được giữ nguyên, không tự chấm 0 điểm). Bạn có thể bắt đầu ngay một lượt kiểm tra đầu vào mới bên dưới.'
+                      : exam.blockedReason === 'SUPERSEDED_BY_LEARNER_NEW_ATTEMPT'
+                        ? 'Bạn đã mở một lượt kiểm tra đầu vào mới nên phiên làm bài cũ này đã kết thúc.'
+                        : 'Phiên làm bài hiện tại đã tạm đóng và bảo toàn dữ liệu (không tự chấm 0 điểm). Bạn có thể bắt đầu một lượt kiểm tra đầu vào mới bên dưới.'}
+                  </p>
+                  <div>
+                    <Link
+                      to="/placement"
+                      className="inline-flex items-center rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800"
+                    >
+                      Làm lượt kiểm tra đầu vào mới
+                    </Link>
+                  </div>
+                </>
+              ) : (
+                <p>
+                  Chưa nộp, không tự chấm 0 — bài làm đã được giữ lại để học vụ kiểm tra lý do:{' '}
+                  <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-900">
+                    {exam.blockedReason}
+                  </code>
+                </p>
+              )}
             </div>
           )}
           {exam.phase === 'SUBMITTED' && (
@@ -1896,6 +1939,17 @@ function Result({ id }: { id: string }) {
                 aiLiveActive={aiLiveActive}
               />
 
+              {d.diagnosis && d.aiAdvisory.diagnosisAdvisory ? (
+                <div className="rounded-xl border border-indigo-100 bg-indigo-50/35 p-4 text-sm space-y-1.5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                    {aiLiveActive
+                      ? 'Nhận xét chuyên sâu từ Gemini AI'
+                      : 'Nhận xét tổng hợp chi tiết theo bài làm'}
+                  </p>
+                  <p className="leading-6 text-slate-800">{d.aiAdvisory.diagnosisAdvisory}</p>
+                </div>
+              ) : null}
+
               {/* 2A. Điểm mạnh vs Lỗi sai cần sửa — trọng tâm dễ đọc nhất */}
               {d.diagnosis &&
               (d.diagnosis.strengths.length > 0 || d.diagnosis.improvements.length > 0) ? (
@@ -2122,41 +2176,35 @@ function Result({ id }: { id: string }) {
                 </div>
               ) : null}
 
-              <details className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs">
-                <summary className="cursor-pointer font-semibold text-slate-800">
-                  Xem chi tiết từng chủ đề ngữ pháp / kỹ năng (13 mảng) &amp; toàn văn nhận xét AI
-                </summary>
-                <div className="mt-3 space-y-4">
-                  <div className="rounded-lg border border-indigo-100 bg-white p-3 space-y-1">
-                    <p className="font-bold text-indigo-900">Giải trình tổng hợp từ Gemini AI:</p>
-                    <p className="leading-5 text-slate-700">{d.aiAdvisory.diagnosisAdvisory}</p>
-                  </div>
-                  {d.diagnosis && d.diagnosis.knowledgeBreakdown.length > 0 ? (
-                    <div className="grid gap-2.5 md:grid-cols-2">
-                      {d.diagnosis.knowledgeBreakdown.map((k) => {
-                        const kWrong = k.wrong ?? Math.max(0, k.answered - k.correct);
-                        return (
-                          <div
-                            key={k.domainCode}
-                            className="rounded-lg border border-slate-200 bg-white p-3 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-indigo-800">
-                                {k.skill} · {k.partScope}
-                              </span>
-                              <span className="text-slate-600 font-medium">{k.statusLabel}</span>
-                            </div>
-                            <p className="font-semibold text-slate-900">{k.titleVi}</p>
-                            <p className="text-slate-700">
-                              Đã làm {k.answered}/{k.samples} câu · Đúng {k.correct} · Sai {kWrong}
-                            </p>
+              {d.diagnosis && d.diagnosis.knowledgeBreakdown.length > 0 ? (
+                <details className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs">
+                  <summary className="cursor-pointer font-semibold text-slate-800">
+                    Xem chi tiết từng chủ đề ngữ pháp / kỹ năng ({d.diagnosis.knowledgeBreakdown.length} mảng chuyên đề)
+                  </summary>
+                  <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+                    {d.diagnosis.knowledgeBreakdown.map((k) => {
+                      const kWrong = k.wrong ?? Math.max(0, k.answered - k.correct);
+                      return (
+                        <div
+                          key={k.domainCode}
+                          className="rounded-lg border border-slate-200 bg-white p-3 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-indigo-800">
+                              {k.skill} · {k.partScope}
+                            </span>
+                            <span className="text-slate-600 font-medium">{k.statusLabel}</span>
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              </details>
+                          <p className="font-semibold text-slate-900">{k.titleVi}</p>
+                          <p className="text-slate-700">
+                            Đã làm {k.answered}/{k.samples} câu · Đúng {k.correct} · Sai {kWrong}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              ) : null}
             </section>
           ) : null}
 
@@ -2695,7 +2743,7 @@ function Review({ id }: { id: string }) {
                       ? 'Đã công bố chính thức'
                       : e.skill === 'LR'
                         ? 'Đã ghi nhận điểm tự động'
-                        : 'Chờ công bố độc lập'}
+                        : 'Chờ Học vụ xác nhận công bố'}
                   </span>
                 </div>
 
@@ -2704,7 +2752,7 @@ function Review({ id }: { id: string }) {
                 {!e.release && c?.permissions['placement.result.publish'] && (
                   <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
                     <label className="block text-xs font-semibold text-slate-700">
-                      Lý do xác nhận &amp; công bố độc lập (tối thiểu 10 ký tự)
+                      Ghi chú xác nhận &amp; công bố kết quả (tối thiểu 10 ký tự)
                       <input
                         className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-normal text-slate-900"
                         placeholder="VD: Đã rà soát đầy đủ kết quả làm bài, xác nhận công bố…"
@@ -2731,9 +2779,7 @@ function Review({ id }: { id: string }) {
                           });
                       }}
                     >
-                      {d?.internalAssessment
-                        ? 'Xác nhận & công bố kết quả nội bộ'
-                        : 'Kiểm tra & công bố độc lập DEV'}
+                      Xác nhận &amp; Công bố kết quả
                     </button>
                   </div>
                 )}

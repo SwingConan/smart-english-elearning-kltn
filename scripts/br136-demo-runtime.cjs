@@ -63,6 +63,8 @@ fs.mkdirSync(STATE,{recursive:true});
   if(i.oid!==TARGET.oid||i.physical!==TARGET.physical)throw Error('DEMO_IDENTITY_REQUIRED');
   await db.query('SELECT br136_bank_check.assert_target()');await db.query('ROLLBACK');
  }finally{await db.end();}
+ const {ensureOpenCourseClasses}=require('./ensure-open-course-classes.cjs');
+ await ensureOpenCourseClasses(url);
  require('ts-node').register({transpileOnly:true,project:path.join(ROOT,'apps/api/tsconfig.json')});
  const {NestFactory}=require('@nestjs/core'),{ConfigService}=require('@nestjs/config');
  const {AppModule}=require('../apps/api/src/app.module.ts'),{configureHttpApplication}=require('../apps/api/src/app.setup.ts');

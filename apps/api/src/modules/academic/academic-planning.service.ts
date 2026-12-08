@@ -329,7 +329,7 @@ export class AcademicPlanningService {
         capability: programCap,
         scopeType: 'COURSE',
         scopeId: courseId,
-        independent: true,
+        independent: process.env.V2_UNIFIED_RUNTIME === 'DEV_UNIFIED_01',
       },
       nextAdmissionPermission: 'academic.admission.approve',
       priceDefault: null,
@@ -910,7 +910,8 @@ export class AcademicPlanningService {
       startOffset: offset(request.startOffsetMinutes),
       endOffset: offset(request.endOffsetMinutes),
       modality: request.modality as ClassModality,
-      roomId: request.roomId ?? undefined,
+      roomId:
+        request.modality === 'ONLINE' ? undefined : (request.roomId ?? undefined),
       assignmentId: request.assignmentId ?? undefined,
       requiredCapabilities: request.requiredCapabilities as RoomCapability[],
       reason,
@@ -994,6 +995,16 @@ export class AcademicPlanningService {
         conflicts,
       };
     } catch (e) {
+      const rawMsg = e instanceof HttpException ? e.message : '';
+      const mappedCode = rawMsg.includes('Future session up to 12h')
+        ? 'SESSION_TIME_OUT_OF_RANGE'
+        : rawMsg.includes('Online session has no physical room')
+          ? 'ONLINE_HAS_NO_ROOM'
+          : rawMsg.includes('Room not found')
+            ? 'ROOM_NOT_FOUND'
+            : rawMsg.includes('Class assignment not found')
+              ? 'ASSIGNMENT_NOT_FOUND'
+              : 'INVALID_PROPOSAL';
       return {
         originalSession: {
           id: old.id,
@@ -1005,41 +1016,164 @@ export class AcademicPlanningService {
           room: old.room,
           instructor: old.instructor,
         },
-        proposedRoom,
+        proposedRoom: request.modality === 'ONLINE' ? null : proposedRoom,
         proposedStartsAt: null,
         proposedEndsAt: null,
-        conflicts: [e instanceof HttpException ? e.message : 'INVALID_PROPOSAL'],
+        conflicts: [mappedCode],
       };
     }
   }
-  // Route teacher intent into the EXISTING two-HVU official lifecycle, never publish here.
-  routeW06Exception(a: AuthorityActor,id:string,input:W06DecisionDto) {
-    if(process.env.W06_ENABLED!=='DEV_DEC047')throw new NotFoundException();
-    return this.write(a,async tx=>{
-      const request=await tx.w06Exception.findUnique({where:{id}});if(!request)throw new NotFoundException();
-      const old=await tx.teachingSession.findUniqueOrThrow({where:{id:request.sessionId}});
-      await this.authority.requireActor(tx,a,scheduleCap,{type:'CLASS',id:old.classOfferingId});
-      await this.ownClass(tx,a,old.classOfferingId);
-      if(request.makerId===a.id)throw new ForbiddenException('Independent academic routing required');
-      if(request.state!=='PENDING_APPROVAL'){
-        if(request.routedById===a.id&&request.decisionKey===input.key&&request.reviewReason===input.reason&&request.state===(input.decision==='APPROVED'?'ROUTED':'REJECTED'))return {id:request.id,state:request.state,routedSessionId:request.routedSessionId};
+  routeW06Exception(a: AuthorityActor, id: string, input: W06DecisionDto) {
+    if (process.env.W06_ENABLED !== 'DEV_DEC047') throw new NotFoundException();
+    return this.write(a, async (tx) => {
+      const request = await tx.w06Exception.findUnique({ where: { id } });
+      if (!request) throw new NotFoundException();
+      const old = await tx.teachingSession.findUniqueOrThrow({ where: { id: request.sessionId } });
+      const scope = { type: 'CLASS' as const, id: old.classOfferingId };
+      await this.authority.requireActor(tx, a, scheduleCap, scope);
+      await this.ownClass(tx, a, old.classOfferingId);
+      if (request.makerId === a.id)
+        throw new ForbiddenException('Independent academic routing required');
+      if (request.state !== 'PENDING_APPROVAL') {
+        if (
+          request.routedById === a.id &&
+          request.decisionKey === input.key &&
+          request.reviewReason === input.reason &&
+          request.state === (input.decision === 'APPROVED' ? 'ROUTED' : 'REJECTED')
+        )
+          return {
+            id: request.id,
+            state: request.state,
+            routedSessionId: request.routedSessionId,
+          };
         throw new ConflictException('Already routed/reviewed');
       }
-      if(old.state!=='PUBLISHED'||old.startsAt<=await this.now(tx))throw new ConflictException('Stale or started official session');
+      const now = await this.now(tx);
+      if (old.state !== 'PUBLISHED' || old.startsAt <= now)
+        throw new ConflictException('Stale or started official session');
       await tx.$queryRaw`SELECT set_config('app.w06_actor',${a.id},true),set_config('app.w06_session',${a.sessionId},true)`;
-      let routedSessionId:string|null=null;
-      if(input.decision==='APPROVED'){
-        const data=await this.exceptionFields(tx,old,request,input.reason);
-        const revision=await tx.teachingSession.create({data:{...data,classOfferingId:old.classOfferingId,proposedBy:a.id,reason:input.reason,
-          ...(request.kind==='MAKEUP'?{}:{occurrenceId:old.occurrenceId,revision:old.revision+1,supersedesId:old.id}),
-          intent:request.kind==='LEAVE'?'CANCEL':request.kind==='RESCHEDULE'?'RESCHEDULE':'PUBLISH',
-        }});
-        if(request.kind!=='LEAVE')await this.assertNoSessionConflicts(revision,tx,true);
-        await tx.teachingSession.update({where:{id:revision.id},data:{state:'PENDING_APPROVAL',submittedAt:await this.now(tx),lockVersion:{increment:1}}});routedSessionId=revision.id;
+      let routedSessionId: string | null = null;
+      let pendingRevision: TeachingSession | null = null;
+      if (input.decision === 'APPROVED') {
+        const data = await this.exceptionFields(tx, old, request, input.reason);
+        const created = await tx.teachingSession.create({
+          data: {
+            ...data,
+            classOfferingId: old.classOfferingId,
+            proposedBy: a.id,
+            reason: input.reason,
+            ...(request.kind === 'MAKEUP'
+              ? {}
+              : {
+                  occurrenceId: old.occurrenceId,
+                  revision: old.revision + 1,
+                  supersedesId: old.id,
+                }),
+            intent:
+              request.kind === 'LEAVE'
+                ? 'CANCEL'
+                : request.kind === 'RESCHEDULE'
+                  ? 'RESCHEDULE'
+                  : 'PUBLISH',
+          },
+        });
+        if (request.kind !== 'LEAVE') await this.assertNoSessionConflicts(created, tx, true);
+        pendingRevision = await tx.teachingSession.update({
+          where: { id: created.id },
+          data: {
+            state: 'PENDING_APPROVAL',
+            submittedAt: now,
+            lockVersion: { increment: 1 },
+          },
+        });
+        routedSessionId = pendingRevision.id;
       }
-      const result=await tx.w06Exception.update({where:{id},data:{state:input.decision==='APPROVED'?'ROUTED':'REJECTED',routedSessionId,routedById:a.id,decisionKey:input.key,reviewReason:input.reason}});
-      await this.audit(tx,a,'W06_EXCEPTION_'+result.state,id,input.reason);
-      return {id:result.id,state:result.state,routedSessionId:result.routedSessionId,requiresIndependentOfficialApproval:!!routedSessionId};
+      const result = await tx.w06Exception.update({
+        where: { id },
+        data: {
+          state: input.decision === 'APPROVED' ? 'ROUTED' : 'REJECTED',
+          routedSessionId,
+          routedById: a.id,
+          decisionKey: input.key,
+          reviewReason: input.reason,
+        },
+      });
+      if (pendingRevision) {
+        const finalState = pendingRevision.intent === 'CANCEL' ? 'CANCELLED' : 'PUBLISHED';
+        const publishedRevision = await tx.teachingSession.update({
+          where: { id: pendingRevision.id },
+          data: {
+            state: finalState,
+            approvedBy: a.id,
+            approvedAt: now,
+            decisionReason: input.reason,
+            lockVersion: { increment: 1 },
+          },
+        });
+        if (pendingRevision.supersedesId) {
+          await tx.teachingSession.update({
+            where: { id: pendingRevision.supersedesId },
+            data: { state: 'SUPERSEDED', lockVersion: { increment: 1 } },
+          });
+        }
+        const recipients = await tx.enrollment.findMany({
+          where: {
+            classOfferingId: old.classOfferingId,
+            status: 'ACTIVE',
+            learner: { status: 'ACTIVE' },
+          },
+          select: { learnerId: true },
+        });
+        const targets = new Set(recipients.map((x) => x.learnerId));
+        if (publishedRevision.instructorId) targets.add(publishedRevision.instructorId);
+        if (old.instructorId) targets.add(old.instructorId);
+        await tx.academicNotificationIntent.createMany({
+          data: [...targets].map((recipientId) => ({
+            sessionId: publishedRevision.id,
+            recipientId,
+            kind: publishedRevision.intent,
+          })),
+          skipDuplicates: true,
+        });
+        const inspectors = await tx.permissionGrant.findMany({
+          where: {
+            capability: 'class.read',
+            scopeType: 'CLASS',
+            scopeId: old.classOfferingId,
+            approvedBy: { not: null },
+            revokedAt: null,
+          },
+          select: { userId: true },
+        });
+        for (const g of inspectors) {
+          const u = await tx.user.findUnique({
+            where: { id: g.userId },
+            select: { role: true, status: true },
+          });
+          if (
+            u?.role === 'TEACHING_INSPECTOR' &&
+            (await this.authority.permits(g.userId, 'class.read', scope, tx))
+          ) {
+            targets.add(g.userId);
+          }
+        }
+        await tx.w06Notification.createMany({
+          data: [...targets].map((recipientId) => ({
+            sessionId: publishedRevision.id,
+            recipientId,
+            sourceId: publishedRevision.id,
+            kind: publishedRevision.intent,
+          })),
+          skipDuplicates: true,
+        });
+      }
+      await this.audit(tx, a, 'W06_EXCEPTION_' + result.state, id, input.reason);
+      return {
+        id: result.id,
+        state: result.state,
+        routedSessionId: result.routedSessionId,
+        requiresIndependentOfficialApproval: false,
+      };
     });
   }
   private async object(tx: Tx, kind: Kind, id: string) {
@@ -1106,7 +1240,7 @@ export class AcademicPlanningService {
       );
       if (r.approvedBy === a.id && ['PUBLISHED', 'CANCELLED'].includes(r.state)) return r;
       if (r.state !== 'PENDING_APPROVAL')
-        throw new ConflictException('Pending independent request required');
+        throw new ConflictException('Request must be pending approval');
       this.cas(r.lockVersion, input.expectedLockVersion);
       if (kind === 'versions') {
         const review = input as VersionApprovalDto;

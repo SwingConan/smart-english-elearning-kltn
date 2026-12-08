@@ -54,6 +54,18 @@ export interface PracticeAttemptQuestion {
   options: PracticeAttemptOption[];
 }
 
+export interface PracticePartDirections {
+  part: 1 | 2 | 3 | 4;
+  title: string;
+  subtitle: string;
+  directionsEn: string;
+  directionsVi: string;
+  exampleNote?: string;
+  audioUrl: string;
+  audioStartSec: number;
+  audioEndSec: number;
+}
+
 export interface PracticeAttemptGroup {
   id: string;
   groupIndex: number;
@@ -63,6 +75,9 @@ export interface PracticeAttemptGroup {
   title: string | null;
   instructions: string | null;
   audioUrl: string | null;
+  audioStartSec?: number | null;
+  audioEndSec?: number | null;
+  partDirections?: PracticePartDirections | null;
   images: PracticeMediaImage[];
   questions: PracticeAttemptQuestion[];
 }
@@ -135,6 +150,8 @@ export interface PracticeResultGroup {
   title: string | null;
   instructions: string | null;
   audioUrl: string | null;
+  audioStartSec?: number | null;
+  audioEndSec?: number | null;
   images: PracticeMediaImage[];
   questions: PracticeResultQuestion[];
 }
