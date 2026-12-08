@@ -1,202 +1,126 @@
-# Smart English E-Learning KLTN
+# Smart English E-Learning — Hệ thống Quản lý & Luyện thi TOEIC Toàn diện (KLTN)
 
-Modular-monolith thesis project with an npm-workspaces Web/API monorepo.
+[![CI](https://github.com/SwingConan/smart-english-elearning-kltn/actions/workflows/ci.yml/badge.svg)](https://github.com/SwingConan/smart-english-elearning-kltn/actions/workflows/ci.yml)
 
-## Implemented vertical slices
+Nền tảng Web đào tạo, kiểm tra đánh giá năng lực và quản trị vận hành trung tâm tiếng Anh TOEIC theo kiến trúc **Modular Monolith** (TypeScript Monorepo gồm React SPA + NestJS API + PostgreSQL).
 
-VS01 implements this end-to-end path:
+- **Website triển khai thực tế**: https://smartenglishcenter.site
+- **Nhóm phát triển**: Lê Hữu Lợi (`SwingConan`) · Bùi Quang Diễn (`NeiD1324`)
 
-```text
-Auth -> Public Catalog -> Course/ClassOffering -> Enrollment
-```
+---
 
-The VS01 data subset is `User`, `UserSession`, `Course`,
-`ClassOffering`, and `Enrollment`. It includes server-side PostgreSQL sessions,
-student registration/login, public course discovery, coordinator course and
-class-offering management, and student enrollment views.
+## 1. Điểm nhấn công nghệ & Tính năng cốt lõi
 
-VS02 adds core learning delivery:
+### Công nghệ nổi bật ứng dụng trong hệ thống
+1. **Google Gemini AI kết hợp Rule Engine (`Placement Diagnostic & Recommendation`)**
+   - Kết nối trực tiếp **Google Generative Language REST API v1beta** qua Adapter thuần Node.js (`fetch`, `AbortController` timeout 4,5s, `SHA-256`, cache 10 phút, giới hạn ngân sách ngày, khóa tên miền chống SSRF).
+   - Ẩn danh dữ liệu đầu vào (chống Prompt Injection), ép đầu ra theo JSON Schema cố định (`ADVICE_RESPONSE_SCHEMA`), hậu kiểm chống AI bịa điểm hay gợi ý sai lớp, và tự động chuyển về bộ quy tắc dự phòng (*Safe Fallback*) khi mất kết nối.
+2. **Thu âm trực tiếp trên trình duyệt (`Web Audio API` — 16-bit PCM `.wav`)**
+   - Tận dụng `navigator.mediaDevices.getUserMedia` và `AudioContext` thu giọng nói bài thi Nói (Speaking) không cần cài đặt plugin ngoài, tự đóng gói chuẩn RIFF/WAVE `.wav` gửi lên máy chủ.
+   - Cơ chế biên lai khóa thời gian thi (`/begin` receipt) ngăn thí sinh tải lại trang để gian lận thêm lượt ghi âm.
+3. **Trao đổi trực tuyến thời gian thực (`Server-Sent Events - SSE` + `RxJS Subject`)**
+   - Kênh chat lớp học tích hợp trực tiếp trong từng lớp (`/classroom/:classId?tab=chat`) gồm **Thảo luận chung cả lớp** (Giảng viên ghim thông báo/gỡ vi phạm) và **Nhắn riêng 1:1 Học viên ↔ Giảng viên** được lọc quyền riêng tư ngay trên luồng sự kiện.
+   - Tối ưu đẩy tin tức thì qua Nginx với `X-Accel-Buffering: no`, nhịp giữ kết nối `heartbeat` 20s, hỗ trợ đính kèm/dán ảnh `Ctrl+V` (kiểm tra chữ ký nhị phân *Magic Bytes*, giới hạn 5 MB), thu hồi lưu vết trong 10 phút và bộ lọc chống spam tự động.
+4. **Thanh toán học phí tự động (`VietQR` + `SePay Webhook`)**
+   - Sinh mã QR động điền sẵn số tiền & mã định danh giao dịch kèm cơ chế giữ chỗ lớp 15 phút.
+   - Tiếp nhận Webhook từ SePay, xác thực chữ ký **HMAC-SHA256** trên `rawBody`, đối soát giao dịch trong PostgreSQL Transaction và tự động kích hoạt ghi danh lớp học (`ACTIVE`), kèm hàng đợi xử lý ngoại lệ cho Thu ngân.
 
-```text
-Assigned instructor -> Module -> Lesson -> LearningResource
-ACTIVE student enrollment -> LessonProgress -> Course progress
-```
+---
 
-Instructors can manage content for assigned courses, including arrow-based
-ordering of modules, lessons, and URL-based resources. Students with an
-`ACTIVE` enrollment can browse the course structure, open and complete lessons,
-use lesson resources, and view lesson-completion-based course progress.
+## 2. Các phân hệ nghiệp vụ đã hoàn thiện
 
-VS03 adds the objective assessment foundation:
+| Phân hệ | Chức năng chính |
+|---|---|
+| **Xác thực & Phân quyền động** | Đăng ký/đăng nhập, quên mật khẩu SMTP, băm mật khẩu **Argon2id**, phiên làm việc lưu PostgreSQL qua cookie `HttpOnly`, phân quyền RBAC + Dynamic Scoped Grants (`permission_grants`) kiểm soát theo phạm vi Khóa/Lớp/Giảng viên và thời hạn hiệu lực. |
+| **Kiểm tra đầu vào 2 & 4 kỹ năng** | Đề thi Nghe–Đọc (200 câu) và 4 kỹ năng Nghe–Nói–Đọc–Viết; tự động chấm Nghe–Đọc, Giảng viên chấm Rubric Nói–Viết độc lập; chẩn đoán 16 mảng kiến thức TOEIC, tư vấn Gemini AI và đối chiếu ghép lớp tự động theo tiêu chí `CRITERIA`. |
+| **Luyện đề TOEIC L&R** | Chế độ thi thật phát âm thanh 1 lần và chế độ tự luyện; tách riêng màn hình **Hướng dẫn làm bài (Directions)** cho Listening Part 1–4 khỏi câu hỏi đầu tiên của nhóm; xem lại đáp án và giải thích chi tiết. |
+| **Không gian Lớp học LMS** | Quản lý chủ đề (`Section`), hoạt động học tập (`Activity`), điểm danh theo buổi/mã, Quiz luyện tập/thường kỳ/giữa kỳ/cuối kỳ, nộp & chấm bài tập, sổ điểm tổng hợp xuất CSV, theo dõi tiến độ và **Chat trực tuyến SSE**. |
+| **Quản lý Học vụ chuyên trách** | Tách biệt rõ 2 vai trò điều hướng & quyền hạn: **Quản lý Đào tạo** (chương trình, TKB, phòng học, phân công GV, thanh tra ca dạy, duyệt Meet/đổi lịch, tư vấn 1:1) và **Quản lý Học vụ Học viên** (xét duyệt đầu vào, tiêu chí ghép lớp, chứng chỉ hoàn thành, thư viện kiến thức, phiếu chuyển CSKH). |
+| **Tư vấn 1:1 & Thanh tra giảng dạy** | Đặt lịch tư vấn học thuật theo khung rảnh của Giảng viên, kiểm tra trùng tài nguyên Meet và luồng phê duyệt độc lập; phân công Thanh tra ca dạy, ghi nhận báo cáo thực dạy và đối soát giờ giảng. |
+| **Chứng chỉ & Hỗ trợ học viên** | Thiết lập chính sách điều kiện hoàn thành theo khóa/lớp, xét duyệt & cấp chứng chỉ có mã tra cứu công khai; tiếp nhận phiếu hỗ trợ CSKH đính kèm tệp và chuyển sự cố kỹ thuật cho Quản trị hệ thống. |
+| **Báo cáo & Thư viện kiến thức** | Thống kê trực quan bằng **ECharts** theo vai trò (Đào tạo, Học vụ, Tài chính Thu ngân, CSKH, Hệ thống) và kho bài viết ôn tập TOEIC gắn nhãn liên kết thẳng từ kết quả thi đầu vào. |
 
-```text
-Instructor: Question Bank -> Test Builder -> Publish
-Student: ACTIVE Enrollment -> Test -> Attempt -> Submit -> Result
-```
+---
 
-It includes Course-scoped reusable objective Questions, PLACEMENT/QUIZ Tests,
-autosaved Student Attempts, deterministic exact-match scoring, historical
-structure protection after the first Attempt, and publication-controlled
-results.
+## 3. Công nghệ & Phiên bản nền tảng
 
-VS04 adds the Knowledge Model and Bayesian Knowledge Tracing foundation:
+- **Runtime & Package Manager**: Node.js `22.22.3` (`>=22.22.3 <23`), npm `12.0.2` (npm workspaces monorepo)
+- **Frontend (`apps/web`)**: React `19.3.0`, TypeScript `5.9.0`, Vite `7.3.6`, React Router `8.4.0`, Tailwind CSS `4.0.0`, ECharts `6.1.0`, Lucide Icons
+- **Backend (`apps/api`)**: NestJS `11.2.5` (Express adapter), Prisma ORM `7.10.0` (`@prisma/adapter-pg`), RxJS `7.8.2`, Swagger UI, Nodemailer `10.2.1`
+- **Database & Security**: PostgreSQL `14`, Argon2id (`argon2 0.44.0`), `express-session` + `connect-pg-simple`, `@nestjs/throttler`, HTTPS Nginx Reverse Proxy (VPS Ubuntu)
 
-```text
-Instructor: Skill/KC -> prerequisites -> Question/Lesson mappings
-Student objective submit -> BKT -> current mastery -> mastery trajectory
-```
+> **Lưu ý về npm**: Nên sử dụng đúng phiên bản `npm 12.0.2` (phiên bản `npm 10.x` có thể gặp lỗi phân giải dependency tree với đồ thị gói của dự án).
 
-It includes Course-scoped Skills with per-Skill BKT parameters, prerequisite
-metadata, QuestionSkill and LessonSkill mappings, Enrollment-scoped current
-mastery, immutable observation history, and Student mastery overview/history.
+---
 
-VS05 adds deterministic Adaptive Recommendation and Personalized Learning Path
-delivery:
-
-```text
-Instructor Course policy -> thresholds -> DEFAULT/SAVED policy
-VS04 learner model + prerequisites + Lesson mappings + progress
--> compute-on-read adaptive path -> structured explanation
-```
-
-Instructors can read and replace Course-specific remedial/progression
-thresholds. Students can view mastery classifications, ordered REMEDIAL,
-REINFORCEMENT, and PROGRESSION recommendations, blocked Lessons, unmapped
-Lessons/configuration status, and structured learner-facing explanations. The
-adaptive engine is deterministic and explainable: it reads the current VS04
-`LearnerSkillState`, and the next adaptive-path GET reflects assessment/BKT
-updates. Recommendations and paths are not persisted.
-
-VS06 adds the Instructor Learner Mastery Dashboard:
-
-```text
-Assigned Instructor -> own ClassOfferings -> ACTIVE Enrollments
--> current per-Skill PRIOR/OBSERVED mastery -> adaptive mastery band
-```
-
-For each Enrollment, an assigned Instructor can view the learner and
-ClassOffering context, mastery probability, observation count, last-observed
-time, and the current DEFAULT/SAVED Course adaptive-policy thresholds. The
-Course-level endpoint excludes ACTIVE learners belonging to another
-Instructor's ClassOfferings in the same Course. It does not provide class
-aggregates, Instructor mastery-history drill-down, or engagement analytics.
-
-Not implemented yet: payment confirmation, instructor lookup or reassignment
-UI, file upload/object storage, Essay/AI grading, time-limit enforcement,
-Instructor class aggregate/assessment analytics, engagement adaptation, DKT/forgetting,
-LLM recommendation, certificates, or virtual classrooms.
-
-## Tested baseline
-
-- Node.js 22.22.3
-- npm 12.0.2
-- React + TypeScript + Vite 7.3.6
-- NestJS 11 with the Express adapter
-- PostgreSQL (local development tested with PostgreSQL 14)
-- Prisma 7.10.0
-- Server-side PostgreSQL sessions with an HttpOnly `sel.sid` cookie
-- Argon2id password hashing
-
-Use the exact npm version: npm 10.9.8 encountered an Arborist resolver failure
-with this dependency graph. The production PostgreSQL version is not locked by
-this statement.
-
-## Repository structure
+## 4. Cấu trúc thư mục dự án
 
 ```text
 .
-|-- apps/
-|   |-- web/                   # React/Vite SPA
-|   `-- api/                   # NestJS modular monolith and Prisma
-|-- docs/
-|-- scripts/
-|-- .github/workflows/ci.yml
-|-- package.json
-`-- README.md
+├── apps/
+│   ├── web/                       # Frontend SPA (React 19 + TypeScript + Vite + Tailwind v4)
+│   │   └── src/
+│   │       ├── features/          # Logic & UI component theo từng miền nghiệp vụ
+│   │       ├── pages/             # Các trang định tuyến chính
+│   │       └── layouts/           # Bố cục theo vai trò người dùng
+│   └── api/                       # Backend API (NestJS 11 + Prisma ORM)
+│       ├── prisma/                # Lược đồ lõi schema.prisma, migrations và seed scripts
+│       └── src/
+│           ├── infrastructure/    # PrismaService, Session PostgreSQL, Email SMTP
+│           └── modules/           # Các module nghiệp vụ (Controller - Service - DTO)
+├── docs/                          # Tài liệu thiết kế, quy ước mã nguồn & sơ đồ UML
+├── scripts/                       # Tiện ích kiểm tra chất lượng, vận hành VPS & launcher
+├── .github/workflows/ci.yml       # Pipeline CI kiểm tra tự động khi mở PR / push main
+├── package.json
+└── README.md
 ```
 
-## Local setup
+---
 
-Verify the required tooling before installing:
+## 5. Hướng dẫn cài đặt và chạy trên máy cá nhân (Local Development)
 
+### Bước 1: Kiểm tra phiên bản công cụ & cài đặt thư viện
 ```bash
-node --version
-npm --version
+node --version   # Khuyến nghị v22.22.3
+npm --version    # Khuyến nghị 12.0.2
+npm install      # Dùng `npm ci` nếu cài đặt sạch theo lockfile
 ```
 
-Expected versions are Node `v22.22.3` and npm `12.0.2`. Install dependencies
-from the repository root:
-
-```bash
-npm install
-```
-
-Use `npm ci` for a clean lockfile-based installation, including in CI.
-
-Create the ignored API environment file from its safe template:
-
+### Bước 2: Cấu hình biến môi trường
+Tạo tệp `.env` cho API từ tệp mẫu an toàn (tệp `.env` bị ignore bởi Git, không commit lên repo):
 ```powershell
 Copy-Item apps/api/.env.example apps/api/.env
 ```
+Cập nhật `DATABASE_URL`, `SHADOW_DATABASE_URL`, `SESSION_SECRET` và `SEED_DEFAULT_PASSWORD` trong `apps/api/.env`. *(Tùy chọn cấu hình `GEMINI_API_KEY` nếu muốn bật phân tích Gemini AI trực tiếp, nếu không hệ thống tự chạy ở chế độ Rule Engine an toàn).*
 
-Configure separate local `DATABASE_URL` and `SHADOW_DATABASE_URL` values, plus
-a strong `SESSION_SECRET`. Do not commit local environment files or connection
-credentials.
-
-Generate and validate Prisma Client, then apply development migrations:
-
+### Bước 3: Khởi tạo Database & dữ liệu mẫu phát triển
 ```bash
 npm run prisma:generate
 npm run prisma:validate
 npm run prisma:migrate
-```
-
-To create a new migration deliberately:
-
-```bash
-npm run prisma:migrate -- --name <migration_name>
-```
-
-### Development seed
-
-`SEED_DEFAULT_PASSWORD` is required in the ignored `apps/api/.env` before
-running:
-
-```bash
 npm run prisma:seed
 ```
 
-The seed is development-only, idempotent through stable identifiers, updates
-the demo-user hashes from the current local password, and is blocked when
-`NODE_ENV=production`. The repository does not contain a real demo password.
-
-## Run locally
-
-Start the API and Web independently:
-
+### Bước 4: Khởi chạy máy chủ phát triển
 ```bash
+# Chạy đồng thời cả API và Web
+npm run dev
+
+# Hoặc chạy từng phần độc lập
 npm run dev:api
 npm run dev:web
 ```
+Địa chỉ mặc định khi chạy local:
+- **Web App**: `http://localhost:5173` (Vite tự proxy `/api` sang NestJS)
+- **Backend API**: `http://localhost:3000/api`
+- **Swagger API Docs**: `http://localhost:3000/docs`
+- **Health Check**: `http://localhost:3000/api/health`
 
-Or start both workspaces:
+---
 
-```bash
-npm run dev
-```
+## 6. Kiểm thử & Kiểm tra chất lượng mã nguồn
 
-Local defaults:
-
-- Web: `http://localhost:5173`
-- API: `http://localhost:3000/api`
-- Swagger: `http://localhost:3000/docs`
-- Health: `http://localhost:3000/api/health`
-
-The Vite development server proxies `/api` to the NestJS API.
-
-## Validation commands
-
-Run from the repository root:
+Chạy từ thư mục gốc của repository:
 
 ```bash
 npm run check:skeleton
@@ -207,44 +131,10 @@ npm run test:e2e --workspace=@smart-elearning/api
 npm run build
 ```
 
-Current automated baseline: 18 API unit suites / 248 tests, 14 API E2E suites /
-69 tests, and 18 Web test files / 178 tests (495 tests total), all PASS at the
-VS06 implementation baseline entering documentation close-out.
+---
 
-Current npm audit baseline: 0 critical / 6 high / 0 moderate / 0 low. No audit
-fix or dependency change is claimed as part of VS06 close-out.
+## 7. Bảo mật & Quy ước làm việc nhóm trên Git
 
-## Security and design boundaries
-
-- Backend guards and ownership checks are the authorization boundary; frontend
-  route guards provide user experience only.
-- Registration does not create a login session. Login creates a server-side
-  session, and logout destroys it.
-- Pricing belongs to `ClassOffering`, not `Course`.
-- FREE enrollment becomes `ACTIVE`; PAID enrollment becomes
-  `PENDING_PAYMENT`, which is not active learning access.
-- VS02 learning access requires an `ACTIVE` enrollment; other enrollment
-  statuses are denied without disclosing another learner's resources.
-- VS03 assessment access likewise requires the learner's own `ACTIVE`
-  enrollment. Attempt content does not expose answer truth before an authorized
-  submitted result, and scoring is server-authoritative.
-- VS04 BKT runs server-side inside the first successful objective assessment
-  submit transaction. Student mastery/history is Enrollment-scoped and does not
-  expose hidden answer or result details.
-- VS05 recommendations are computed on read from the current learner model,
-  prerequisites, Lesson mappings, progress, and Course policy. Adaptive
-  `BLOCKED` affects recommendation eligibility, not Lesson authorization.
-- VS06 Instructor mastery reads are Course-scoped and return only ACTIVE
-  Enrollment rows from the authenticated Instructor's own ClassOfferings. The
-  dashboard GET is read-only and exposes no assessment-answer secrets.
-- Learning resources are URL-based. `isDownloadable` controls business/UI
-  behavior and is not cryptographic download protection.
-- Never commit `.env` files, passwords, session secrets, or connection URLs.
-- See `docs/SECURITY_AUDIT_BASELINE.md` for the current dependency findings and
-  deferred production-hardening work.
-
-## Git workflow
-
-Work on a feature branch, run the validation commands, and open a Pull Request.
-Do not work directly on `main`, force-push shared work, or use audit fixes that
-change the tested dependency baseline without review.
+- **Xác thực & Phân quyền**: Mọi luồng nghiệp vụ đều kiểm tra phiên `user_sessions` và quyền thực thi trực tiếp tại Backend/PostgreSQL; route guard ở Frontend chỉ phục vụ trải nghiệm người dùng.
+- **Bảo vệ dữ liệu**: Tuyệt đối không commit tệp `.env`, khóa bí mật API, mật khẩu, dữ liệu dump hay chứng chỉ cá nhân lên repository.
+- **Quy trình Git**: Nhánh `main` được bảo vệ bởi Branch Protection và CI bắt buộc (`quality`). Mọi thay đổi đều thực hiện trên nhánh tính năng (`feature/...`, `docs/...`), chạy kiểm tra sạch lỗi, mở Pull Request và chỉ gộp sau khi CI xanh + có duyệt chéo.
