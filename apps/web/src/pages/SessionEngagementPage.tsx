@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { useAuth } from '@/features/auth/auth-context';
 import { accountLabel, classLabel } from '@/features/catalog/record-presentation';
 import { classCodeLabel } from '@/features/demo/presentation';
@@ -79,7 +79,7 @@ const statusLabel: Record<string, string> = {
   APPROVED: 'Đã duyệt',
   REJECTED: 'Từ chối',
   NOT_PROPOSED: 'Chưa đề xuất',
-  ROUTED: 'Chờ duyệt lịch chính thức',
+  ROUTED: 'Đã duyệt cập nhật lịch',
   ONLINE: 'Trực tuyến (Online)',
   OFFLINE: 'Trực tiếp (Offline)',
   HYBRID: 'Kết hợp (Hybrid)',
@@ -87,17 +87,62 @@ const statusLabel: Record<string, string> = {
   RESCHEDULE: 'Đổi lịch',
   MAKEUP: 'Dạy bù',
 };
+const conflictReasonLabels: Record<string, string> = {
+  CLASS_CONFLICT: 'Trùng khung giờ học khác của chính lớp học này',
+  ROOM_CONFLICT: 'Phòng học đã có lớp khác sử dụng trong khung giờ này',
+  INSTRUCTOR_CONFLICT: 'Giảng viên đã có lịch dạy lớp khác trong khung giờ này',
+  ROOM_UNSUITABLE: 'Chưa chọn phòng học hoặc phòng học không đủ sức chứa cho sĩ số lớp',
+  ASSIGNMENT_WINDOW_MISMATCH: 'Thời gian đề xuất nằm ngoài khoảng thời gian phân công giảng viên của lớp',
+  APPROVED_EFFECTIVE_ASSIGNMENT_REQUIRED: 'Chưa có phân công giảng viên còn hiệu lực cho khung giờ này',
+  SESSION_TIME_OUT_OF_RANGE: 'Thời gian đề xuất phải nằm ở tương lai (tối đa 365 ngày) và thời lượng không quá 12 giờ',
+  ONLINE_HAS_NO_ROOM: 'Buổi học trực tuyến (Online) không sử dụng phòng học vật lý',
+  ROOM_NOT_FOUND: 'Phòng học đề xuất không còn tồn tại trên hệ thống',
+  ASSIGNMENT_NOT_FOUND: 'Phân công giảng viên của lớp không hợp lệ',
+  INVALID_PROPOSAL: 'Thông tin thời gian đề xuất chưa hợp lệ để kiểm tra lịch',
+  'Online session has no physical room': 'Buổi học trực tuyến (Online) không sử dụng phòng học vật lý',
+  'Future session up to 12h within 366 days required':
+    'Thời gian đề xuất phải nằm ở tương lai (tối đa 365 ngày) và thời lượng không quá 12 giờ',
+  'Room not found': 'Phòng học đề xuất không còn tồn tại trên hệ thống',
+  'Class assignment not found': 'Phân công giảng viên của lớp không hợp lệ',
+};
+function formatConflictMessage(codeOrMsg: string): string {
+  return conflictReasonLabels[codeOrMsg] ?? 'Đề xuất lịch chưa hợp lệ hoặc đang trùng thời khóa biểu';
+}
+function formatLocalDateTimeRange(startLocal?: string | null, endLocal?: string | null): string {
+  const fmtOne = (raw?: string | null) => {
+    if (!raw) return '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(raw.trim());
+    if (!m) return raw.replace('T', ' ');
+    return `${m[3]}/${m[2]}/${m[1]} · ${m[4]}`;
+  };
+  if (!startLocal || !endLocal) return `${fmtOne(startLocal)} → ${fmtOne(endLocal)}`.trim();
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(startLocal.trim());
+  const eMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(endLocal.trim());
+  if (sMatch && eMatch && sMatch[1] === eMatch[1] && sMatch[2] === eMatch[2] && sMatch[3] === eMatch[3]) {
+    return `${sMatch[3]}/${sMatch[2]}/${sMatch[1]} · ${sMatch[4]}–${eMatch[4]}`;
+  }
+  return `${fmtOne(startLocal)} → ${fmtOne(endLocal)}`;
+}
 function label(v: string) {
   return statusLabel[v] ?? v;
 }
 function friendlyCommandError(e: unknown): string {
   if (!(e instanceof ApiError)) {
-    return 'Không lưu được: vui lòng kiểm tra lại thời gian buổi học, mã điểm danh và thử lại.';
+    return 'Không lưu được: vui lòng kiểm tra lại thời gian buổi học và thử lại.';
   }
   if (e.status === 404) {
     return 'Buổi học hoặc quyền truy cập không còn hợp lệ. Vui lòng tải lại trang.';
   }
   const msg = e.message || '';
+  if (msg.includes('Online session has no physical room')) {
+    return 'Buổi học trực tuyến (Online) không gắn phòng học vật lý.';
+  }
+  if (msg.includes('Future session up to 12h')) {
+    return 'Thời gian buổi học mới phải ở tương lai (tối đa 365 ngày) và kéo dài không quá 12 giờ.';
+  }
+  if (msg.includes('Stale or started official session')) {
+    return 'Buổi học gốc đã diễn ra hoặc đã được thay thế bởi lịch mới.';
+  }
   if (msg.includes('Dated proposal and assignment required')) {
     return 'Vui lòng nhập đầy đủ thời gian bắt đầu/kết thúc mới và chọn phân công đã duyệt.';
   }
@@ -110,7 +155,10 @@ function friendlyCommandError(e: unknown): string {
   if (msg.includes('Only future')) {
     return 'Thao tác này chỉ áp dụng cho buổi học sắp diễn ra.';
   }
-  return 'Không lưu được: vui lòng kiểm tra lại thời gian buổi học, mã điểm danh và thử lại.';
+  if (/[\u00C0-\u024F\u1E00-\u1EFF]/.test(msg)) {
+    return msg;
+  }
+  return 'Không thể hoàn tất thao tác: vui lòng kiểm tra lại thời gian đề xuất và xung đột phòng/lịch dạy.';
 }
 function useCommand() {
   const [busy, setBusy] = useState(false),
@@ -318,7 +366,12 @@ export function SessionEngagementPanel({
           </form>
         </>
       )}
-      {history && (
+      {history &&
+        (!p.learner ||
+          (history.exceptions?.length ?? 0) +
+            (history.meets?.length ?? 0) +
+            history.data.length >
+            0) && (
         <details open={(history.exceptions?.length ?? 0) > 0 || (history.meets?.length ?? 0) > 0 || history.data.length > 0}>
           <summary className="cursor-pointer font-semibold text-slate-900">
             Lịch sử yêu cầu và quyết định (
@@ -328,7 +381,9 @@ export function SessionEngagementPanel({
             {(history.exceptions ?? []).map((x) => (
               <p key={x.id}>
                 <strong>{label(x.kind)}</strong> ({label(x.modality)})
-                {x.startLocal && x.endLocal ? ` · ${x.startLocal.replace('T', ' ')} → ${x.endLocal.replace('T', ' ')}` : ''}
+                {x.startLocal && x.endLocal
+                  ? ` · ${formatLocalDateTimeRange(x.startLocal, x.endLocal)}`
+                  : ''}
                 : {label(x.state)} · {x.reason}
                 {x.reviewReason ? ` · ${x.reviewReason}` : ''}
               </p>
@@ -382,6 +437,8 @@ function ExceptionForm({
       rooms: { id: string; code: string; name: string }[];
     }>();
   const [excKind, setExcKind] = useState<'LEAVE' | 'RESCHEDULE' | 'MAKEUP'>('LEAVE');
+  const [excModality, setExcModality] = useState<'ONLINE' | 'OFFLINE' | 'HYBRID'>('ONLINE');
+  const [excRoomId, setExcRoomId] = useState('');
   const [excNowMs] = useState(() => Date.now());
   const defaultAssignmentId =
     options?.assignments.find((x) => new Date(x.reservedUntil).getTime() > excNowMs)?.id ??
@@ -416,6 +473,8 @@ function ExceptionForm({
           const startLocal = String(d.get('startLocal') ?? '').trim();
           const endLocal = String(d.get('endLocal') ?? '').trim();
           const assignmentId = String(d.get('assignmentId') ?? '').trim();
+          const modality = kind === 'LEAVE' ? 'ONLINE' : excModality;
+          const roomId = kind !== 'LEAVE' && modality !== 'ONLINE' ? excRoomId.trim() : '';
           if (kind !== 'LEAVE') {
             if (!startLocal || !endLocal || !assignmentId) {
               c.setError(
@@ -427,18 +486,24 @@ function ExceptionForm({
               c.setError('Thời gian kết thúc mới phải sau thời gian bắt đầu mới.');
               return;
             }
+            if (modality !== 'ONLINE' && !roomId) {
+              c.setError(
+                'Vui lòng chọn phòng học tại cơ sở khi đề nghị buổi học Trực tiếp hoặc Kết hợp.',
+              );
+              return;
+            }
           }
           void c
             .send('sessions/' + sessionId + '/exceptions', {
               kind,
               reason: d.get('reason'),
-              modality: d.get('modality'),
+              modality,
               timezone: 'Asia/Ho_Chi_Minh',
               requiredCapabilities: [],
               ...(startLocal ? { startLocal } : {}),
               ...(endLocal ? { endLocal } : {}),
               ...(assignmentId ? { assignmentId } : {}),
-              ...(d.get('roomId') ? { roomId: d.get('roomId') } : {}),
+              ...(roomId ? { roomId } : {}),
             })
             .then((r) => {
               if (r) onDone?.();
@@ -465,11 +530,24 @@ function ExceptionForm({
           {excKind !== 'LEAVE' && (
             <>
               <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                <span>Hình thức</span>
-                <select name="modality" className={field}>
-                  <option value="ONLINE">Trực tuyến (Online)</option>
-                  <option value="OFFLINE">Trực tiếp tại lớp (Offline)</option>
-                  <option value="HYBRID">Kết hợp (Hybrid)</option>
+                <span>Hình thức dạy mới</span>
+                <select
+                  name="modality"
+                  className={field}
+                  value={excModality}
+                  onChange={(e) => {
+                    const nextMod = e.target.value as 'ONLINE' | 'OFFLINE' | 'HYBRID';
+                    setExcModality(nextMod);
+                    if (nextMod === 'ONLINE') {
+                      setExcRoomId('');
+                    } else if (!excRoomId && options?.rooms.length) {
+                      setExcRoomId(options.rooms[0].id);
+                    }
+                  }}
+                >
+                  <option value="ONLINE">Trực tuyến qua Google Meet (Online)</option>
+                  <option value="OFFLINE">Trực tiếp tại cơ sở (Offline)</option>
+                  <option value="HYBRID">Kết hợp Online &amp; Trực tiếp (Hybrid)</option>
                 </select>
               </label>
               <label className="block space-y-1 text-xs font-semibold text-slate-700">
@@ -480,17 +558,30 @@ function ExceptionForm({
                 <span>Kết thúc mới (giờ Việt Nam)</span>
                 <input name="endLocal" type="datetime-local" className={field} />
               </label>
-              <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                <span>Phòng (khi cần)</span>
-                <select name="roomId" className={field}>
-                  <option value="">Lớp học trực tuyến (Online)</option>
-                  {options?.rooms.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.code} · {x.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {excModality !== 'ONLINE' ? (
+                <label className="block space-y-1 text-xs font-semibold text-slate-700">
+                  <span>Phòng học tại cơ sở (bắt buộc)</span>
+                  <select
+                    name="roomId"
+                    className={field}
+                    value={excRoomId}
+                    onChange={(e) => setExcRoomId(e.target.value)}
+                  >
+                    <option value="">-- Chọn phòng học --</option>
+                    {options?.rooms.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.code} · {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <div className="flex items-end">
+                  <p className="w-full rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900">
+                    Dạy trực tuyến qua Google Meet — không sử dụng phòng học vật lý.
+                  </p>
+                </div>
+              )}
             </>
           )}
           <label className="block space-y-1 text-xs font-semibold text-slate-700">
@@ -563,6 +654,7 @@ type Review = {
 };
 export function SessionEngagementReviewPage() {
   const [queue, setQueue] = useState<Queue>(),
+    [consultationPendingCount, setConsultationPendingCount] = useState(0),
     [selected, setSelected] = useState<{ kind: string; row: Review }>(),
     [reason, setReason] = useState(''),
     [error, setError] = useState(''),
@@ -581,6 +673,21 @@ export function SessionEngagementReviewPage() {
           setSelected(undefined);
           setError('Không có quyền duyệt hiện hành.');
         }
+      });
+    void apiFetch<{
+      profiles?: { state?: string }[];
+      links?: { state?: string; linkClear?: boolean }[];
+      changes?: unknown[];
+    }>('/v2/consultations/workspace')
+      .then((w) => {
+        if (!live || !w) return;
+        const pCount = (w.profiles ?? []).filter((p) => p.state === 'DRAFT' || !p.state).length;
+        const lCount = (w.links ?? []).filter((l) => l.state === 'PENDING' || !l.linkClear).length;
+        const cCount = (w.changes ?? []).length;
+        setConsultationPendingCount(pCount + lCount + cCount);
+      })
+      .catch(() => {
+        if (live) setConsultationPendingCount(0);
       });
     return () => {
       live = false;
@@ -607,7 +714,23 @@ export function SessionEngagementReviewPage() {
 
   return (
     <main className="space-y-5">
-      <div className="flex flex-wrap items-center justify-end gap-2 text-xs text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded border border-[#76a35e] bg-[#76a35e] px-3 py-1.5 font-semibold text-white">
+            Đề xuất buổi học (Link Meet · Đổi lịch · Điểm danh)
+          </span>
+          <Link
+            to="/consultations"
+            className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:border-[#76a35e] hover:text-[#2f5d1e]"
+          >
+            <span>Duyệt hồ sơ &amp; Link tư vấn 1:1 (GV) →</span>
+            {consultationPendingCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                {consultationPendingCount} chờ duyệt
+              </span>
+            )}
+          </Link>
+        </div>
         <button
           type="button"
           onClick={() => setTick((x) => x + 1)}
@@ -621,13 +744,13 @@ export function SessionEngagementReviewPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <span className="inline-flex items-center rounded bg-[#e9f2e4] px-2.5 py-0.5 text-xs font-semibold text-[#2f5d1e]">
-              Google Meet · Nghỉ dạy / Đổi lịch / Dạy bù
+              Quản lý Đào tạo · Phê duyệt đề xuất từ Giảng viên
             </span>
             <h1 className="text-2xl font-bold text-[#e66f2b] sm:text-3xl">
-              Duyệt Meet, Đổi lịch &amp; Điểm danh
+              Phê duyệt đề xuất giảng dạy
             </h1>
             <p className="max-w-3xl text-sm text-slate-600">
-              Rà soát đề nghị duyệt link Google Meet, đơn xin nghỉ dạy / đổi lịch / dạy bù và yêu cầu điều chỉnh điểm danh từ giảng viên.
+              Tiếp nhận và phê duyệt các đề nghị do giảng viên gửi lên: link phòng học Google Meet, đơn xin nghỉ dạy / đổi lịch / dạy bù và điều chỉnh điểm danh buổi học.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-center">
@@ -771,40 +894,43 @@ export function SessionEngagementReviewPage() {
               <p>
                 <span className="font-semibold">Đề xuất ({label(selected.row.kind)}):</span>{' '}
                 {selected.row.kind === 'LEAVE'
-                  ? 'Hủy buổi học theo đơn xin nghỉ'
-                  : `${selected.row.startLocal ?? ''} → ${selected.row.endLocal ?? ''} ${selected.row.timezone ?? ''}${
+                  ? 'Hủy buổi học theo đơn xin nghỉ của giảng viên'
+                  : `${formatLocalDateTimeRange(selected.row.startLocal, selected.row.endLocal)}${
                       selected.row.modality ? ` (${label(selected.row.modality)})` : ''
-                    }${selected.row.proposedRoom ? ` · Phòng ${selected.row.proposedRoom.code}` : ''}`}
+                    }${
+                      selected.row.modality !== 'ONLINE' && selected.row.proposedRoom
+                        ? ` · Phòng ${selected.row.proposedRoom.code}`
+                        : ''
+                    }`}
               </p>
               {selected.row.conflicts && selected.row.conflicts.length > 0 && (
-                <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
-                  Xung đột phát hiện:{' '}
-                  {selected.row.conflicts
-                    .map(
-                      (c) =>
-                        ({
-                          CLASS_CONFLICT: 'Trùng khung giờ của chính lớp học này',
-                          ROOM_CONFLICT: 'Phòng học đã được sử dụng trong khung giờ này',
-                          INSTRUCTOR_CONFLICT: 'Giảng viên đã có lịch dạy khác trong khung giờ này',
-                          ROOM_UNSUITABLE: 'Phòng học chưa phù hợp sức chứa hoặc tiện ích buổi học',
-                          ASSIGNMENT_WINDOW_MISMATCH: 'Ngoài khoảng hiệu lực phân công giảng viên',
-                          APPROVED_EFFECTIVE_ASSIGNMENT_REQUIRED: 'Chưa có phân công giảng viên đã duyệt còn hiệu lực',
-                          INVALID_PROPOSAL: 'Đề xuất chưa hợp lệ để kiểm tra lịch',
-                        })[c] ?? c,
-                    )
-                    .join(', ')}
-                </p>
+                <div
+                  role="alert"
+                  className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
+                >
+                  <p className="font-bold">Cảnh báo xung đột lịch / phòng học:</p>
+                  <ul className="list-disc space-y-0.5 pl-4 font-medium">
+                    {selected.row.conflicts.map((conf, idx) => (
+                      <li key={`${conf}-${idx}`}>{formatConflictMessage(conf)}</li>
+                    ))}
+                  </ul>
+                  <p className="pt-0.5 text-[11px] text-red-700">
+                    Đề xuất đang bị trùng lịch hoặc thiếu điều kiện phòng học nên chưa thể phê duyệt. Vui lòng từ chối kèm ghi chú để giảng viên chọn lại khung giờ/phòng học phù hợp.
+                  </p>
+                </div>
               )}
               <p className="text-xs text-slate-500">
-                Duyệt tại đây chuyển đề nghị thành dự thảo lịch chính thức để Học vụ độc lập phê duyệt ở mục Phê duyệt học vụ.
+                Khi phê duyệt, lịch học chính thức của lớp sẽ được cập nhật ngay và thông báo tự động tới giảng viên cùng học viên.
               </p>
             </div>
           )}
           <label className="block text-sm font-semibold text-slate-700">
-            Lý do quyết định <span className="font-normal text-xs text-slate-500">(bắt buộc trước khi duyệt / từ chối)</span>
+            Ghi chú quyết định{' '}
+            <span className="font-normal text-xs text-slate-500">
+              (bắt buộc khi từ chối; nếu để trống khi duyệt hệ thống sẽ ghi nhận tự động)
+            </span>
             <textarea
-              required
-              placeholder="Nhập lý do phê duyệt hoặc từ chối..."
+              placeholder="Nhập ghi chú phê duyệt hoặc lý do từ chối gửi giảng viên..."
               className={field + ' mt-1'}
               value={reason}
               maxLength={1000}
@@ -812,33 +938,53 @@ export function SessionEngagementReviewPage() {
             />
           </label>
           <div className="flex flex-wrap gap-2">
-            {(['APPROVED', 'REJECTED'] as const).map((decision) => (
-              <button
-                key={decision}
-                className={
-                  decision === 'APPROVED'
-                    ? 'rounded border border-[#76a35e] bg-[#76a35e] px-4 py-2 text-xs font-bold text-white hover:bg-[#5e8a47] disabled:opacity-50'
-                    : 'rounded border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50'
-                }
-                disabled={c.busy || !reason.trim() || selected.row.state !== 'PENDING_APPROVAL'}
-                onClick={() =>
-                  void c
-                    .send('reviews/' + selected.kind + '/' + selected.row.id, { decision, reason })
-                    .then((r) => {
-                      if (r) {
-                        setSelected(undefined);
-                        setTick((x) => x + 1);
-                      }
-                    })
-                }
-              >
-                {decision === 'APPROVED'
-                  ? selected.kind === 'exception'
-                    ? 'Chuyển dự thảo lịch'
-                    : 'Phê duyệt'
-                  : 'Từ chối'}
-              </button>
-            ))}
+            {(['APPROVED', 'REJECTED'] as const).map((decision) => {
+              const hasBlockingConflict =
+                decision === 'APPROVED' &&
+                selected.kind === 'exception' &&
+                (selected.row.conflicts?.length ?? 0) > 0;
+              const missingRejectReason = decision === 'REJECTED' && !reason.trim();
+              const effectiveDecisionReason =
+                reason.trim() ||
+                (selected.kind === 'exception'
+                  ? 'Quản lý Đào tạo phê duyệt cập nhật lịch buổi học theo đề nghị của giảng viên.'
+                  : 'Quản lý Đào tạo phê duyệt đề xuất của giảng viên.');
+              return (
+                <button
+                  key={decision}
+                  className={
+                    decision === 'APPROVED'
+                      ? 'rounded border border-[#76a35e] bg-[#76a35e] px-4 py-2 text-xs font-bold text-white hover:bg-[#5e8a47] disabled:cursor-not-allowed disabled:opacity-50'
+                      : 'rounded border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50'
+                  }
+                  disabled={
+                    c.busy ||
+                    selected.row.state !== 'PENDING_APPROVAL' ||
+                    hasBlockingConflict ||
+                    missingRejectReason
+                  }
+                  onClick={() =>
+                    void c
+                      .send('reviews/' + selected.kind + '/' + selected.row.id, {
+                        decision,
+                        reason: effectiveDecisionReason,
+                      })
+                      .then((r) => {
+                        if (r) {
+                          setSelected(undefined);
+                          setTick((x) => x + 1);
+                        }
+                      })
+                  }
+                >
+                  {decision === 'APPROVED'
+                    ? selected.kind === 'exception'
+                      ? 'Phê duyệt & Cập nhật lịch'
+                      : 'Phê duyệt'
+                    : 'Từ chối'}
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -856,90 +1002,25 @@ export function SessionEngagementReviewPage() {
   );
 }
 export function ClassAttendancePage() {
-  const { classId = '' } = useParams(),
-    [searchParams] = useSearchParams(),
-    [data, setData] =
-      useState<{ id: string; startsAt: string; endsAt: string; revision: number }[]>(),
-    [selectedSessionId, setSelectedSessionId] = useState<string>(
-      searchParams.get('sessionId') ?? '',
-    ),
-    [error, setError] = useState('');
-  useEffect(() => {
-    let live = true;
-    void apiFetch<{ data: NonNullable<typeof data> }>(base + 'classes/' + classId)
-      .then((r) => {
-        if (live) {
-          setData(r.data);
-          const requested = searchParams.get('sessionId');
-          if (requested && r.data.some((x) => x.id === requested)) {
-            setSelectedSessionId(requested);
-          } else if (r.data.length > 0) {
-            setSelectedSessionId((prev) => prev || r.data[0].id);
-          }
-        }
-      })
-      .catch(() => {
-        if (live) setError('Không có buổi chính thức trong phạm vi được phép.');
-      });
-    return () => {
-      live = false;
-    };
-  }, [classId, searchParams]);
-  const mode = searchParams.get('mode');
-  return (
-    <main className="section-shell space-y-4 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-[#76a35e]">
-            {mode === 'meet' ? 'Lớp học trực tuyến / Google Meet' : 'Điểm danh buổi học'}
-          </p>
-          <h1 className="text-2xl font-bold text-[#e66f2b]">Điểm danh buổi học</h1>
-        </div>
-        <Link className={button} to={'/classroom/' + classId}>
-          Về lớp
-        </Link>
-      </div>
-      {error && (
-        <div role="alert" className="rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-          {error}
-        </div>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {data?.map((x, idx) => (
-          <div
-            key={x.id}
-            className={
-              'flex flex-col justify-between rounded border p-4 ' +
-              (selectedSessionId === x.id
-                ? 'border-[#76a35e] bg-[#f4f9f1]'
-                : 'border-slate-200 bg-white')
-            }
-          >
-            <div>
-              <p className="text-xs font-bold uppercase text-slate-500">Buổi #{idx + 1}</p>
-              <Link
-                className="mt-1 block font-semibold text-indigo-700 hover:underline"
-                to={'/my/events/' + x.id}
-              >
-                {schoolDay(x.startsAt)} {schoolTime(x.startsAt)} – {schoolTime(x.endsAt)} · v
-                {x.revision}
-              </Link>
-            </div>
-            <button
-              type="button"
-              className={button + ' mt-3 text-xs'}
-              onClick={() => setSelectedSessionId(x.id)}
-            >
-              {selectedSessionId === x.id ? 'Đang chọn buổi này' : 'Chọn buổi này'}
-            </button>
-          </div>
-        ))}
-      </div>
-      {selectedSessionId && (
-        <SessionEngagementPanel key={selectedSessionId} sessionId={selectedSessionId} />
-      )}
-    </main>
-  );
+  const { classId = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const sessionId = searchParams.get('sessionId') ?? '';
+  const mode = searchParams.get('mode') ?? '';
+
+  if (user?.role === 'INSTRUCTOR') {
+    const params = new URLSearchParams();
+    if (classId) params.set('classId', classId);
+    if (sessionId) params.set('sessionId', sessionId);
+    if (mode === 'schedule') params.set('tab', 'schedule');
+    return <Navigate replace to={`/instructor/requests?${params.toString()}`} />;
+  }
+
+  if (user?.role === 'ACADEMIC_MANAGER') {
+    return <Navigate replace to="/academic/session-engagement" />;
+  }
+
+  return <Navigate replace to={`/classroom/${classId}/progress`} />;
 }
 const w06NoticeLabels: Record<string, string> = {
   RESCHEDULE: 'Đổi lịch buổi học',

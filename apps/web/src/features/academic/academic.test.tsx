@@ -80,7 +80,7 @@ describe('W02A real routes and forms', () => {
     expect(await screen.findByText(/403/)).toBeInTheDocument();
     expect(list).not.toHaveBeenCalled();
   });
-  it('HVU creates a real draft request with reason; navigation uses V2 domain endpoints', async () => {
+  it('Training HVU creates a program directly with default tuition and navigates to setup without self-approval detour', async () => {
     vi.spyOn(academicApi, 'programs').mockResolvedValue({
       data: [],
       meta: { total: 0, page: 1, limit: 10 },
@@ -93,28 +93,35 @@ describe('W02A real routes and forms', () => {
     const write = vi.spyOn(academicApi, 'write').mockResolvedValue(program);
     app('ACADEMIC_MANAGER');
     await screen.findByText('Chưa có dữ liệu trong phạm vi này.');
+    expect(screen.queryByText('Phiên bản & Học phí')).not.toBeInTheDocument();
+    const approveLink = screen.getByRole('link', { name: /Phê duyệt/ });
+    expect(approveLink).toHaveAttribute('href', '/academic/session-engagement');
     fireEvent.change(screen.getByLabelText('Tên chương trình'), {
       target: { value: 'TOEIC draft' },
     });
-    fireEvent.change(screen.getByLabelText('Lý do tạo'), {
-      target: { value: 'Create synthetic draft for review' },
+    fireEvent.change(screen.getByLabelText('Học phí mặc định (VND)'), {
+      target: { value: '2150000' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo bản nháp' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo chương trình' }));
     await waitFor(() =>
       expect(write).toHaveBeenCalledWith(
         '/programs',
         expect.objectContaining({
           title: 'TOEIC draft',
-          reason: 'Create synthetic draft for review',
+          defaultPricingType: 'PAID',
+          defaultTuitionFeeVnd: 2150000,
         }),
       ),
     );
     expect(await screen.findByRole('heading', { name: 'TOEIC draft' })).toBeInTheDocument();
   });
-  it('operational class/tuition remains read-only; active and pending counts remain distinct', async () => {
+  it('enrolled class locks tuition while keeping operational fields editable; active and pending counts remain distinct', async () => {
     vi.spyOn(academicApi, 'classroom').mockResolvedValue({
       ...cls,
       status: 'OPEN',
+      pricingType: 'PAID',
+      tuitionFeeVnd: 1850000,
+      canEditTuition: false,
       editable: false,
       activeLearnerCount: 1,
     });
@@ -132,33 +139,45 @@ describe('W02A real routes and forms', () => {
     });
     app('ACADEMIC_MANAGER', '/academic/classes/class');
     await screen.findByRole('heading', { name: 'DEV-01 · DEV evening' });
-    expect(screen.getByLabelText('Sĩ số tối đa')).toBeDisabled();
+    expect(screen.getByLabelText('Loại học phí')).toBeDisabled();
+    expect(screen.getByLabelText(/Học phí lớp học \(VND\)/)).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Lưu lớp nháp' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Lịch tuần dự kiến')).not.toBeInTheDocument();
     expect(screen.getByText(/Đang học: 1 · Chờ thanh toán: 2/)).toBeInTheDocument();
-    expect(screen.getByText(/chưa phải lịch buổi học chính thức/)).toBeInTheDocument();
   });
-  it('stale edit displays error and retains unsaved input; sends the server version token', async () => {
-    vi.spyOn(academicApi, 'classroom').mockResolvedValue(cls);
+  it('direct class setup updates name and tuition via setupClass; failed save displays error and retains unsaved input', async () => {
+    vi.spyOn(academicApi, 'classroom').mockResolvedValue({
+      ...cls,
+      canEditTuition: true,
+    });
     vi.spyOn(academicApi, 'roster').mockResolvedValue({
       data: [],
       meta: { total: 0, page: 1, limit: 10 },
       summary: {},
     });
-    const write = vi.spyOn(academicApi, 'write').mockRejectedValue(new Error('409 stale'));
+    const setupSpy = vi.spyOn(academicApi, 'setupClass').mockRejectedValue(new Error('Không thể lưu thiết lập lớp'));
     app('ACADEMIC_MANAGER', '/academic/classes/class');
     await screen.findByRole('heading', { name: 'DEV-01 · DEV evening' });
-    fireEvent.change(screen.getByLabelText('Tên lớp'), { target: { value: 'Unsaved newer name' } });
-    fireEvent.change(screen.getByLabelText('Lý do thay đổi'), {
-      target: { value: 'Synthetic version test reason' },
+    fireEvent.change(screen.getByLabelText('Tên lớp học'), {
+      target: { value: 'Unsaved newer name' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu lớp nháp' }));
+    fireEvent.change(screen.getByLabelText('Loại học phí'), {
+      target: { value: 'PAID' },
+    });
+    fireEvent.change(screen.getByLabelText(/Học phí lớp học \(VND\)/), {
+      target: { value: '2400000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình vận hành & Lịch tuần' }));
     await screen.findByRole('alert');
-    expect(write).toHaveBeenCalledWith(
-      '/classes/class',
-      expect.objectContaining({ expectedUpdatedAt: program.updatedAt, name: 'Unsaved newer name' }),
-      'PATCH',
+    expect(setupSpy).toHaveBeenCalledWith(
+      'class',
+      expect.objectContaining({
+        name: 'Unsaved newer name',
+        pricingType: 'PAID',
+        tuitionFeeVnd: 2400000,
+      }),
     );
-    expect(screen.getByLabelText('Tên lớp')).toHaveValue('Unsaved newer name');
+    expect(screen.getByLabelText('Tên lớp học')).toHaveValue('Unsaved newer name');
   });
   it('foreign student resource fails without rendering another roster', async () => {
     vi.spyOn(academicApi, 'classroom').mockRejectedValue(new Error('404'));

@@ -699,18 +699,43 @@ export class PlacementWorkflowService {
           throw new BadRequestException('Mode and independent goals required');
         const old = await tx.testAttempt.findFirst({
           where: { learnerId: actor.id, placementVersionId: v.id },
-          orderBy: { startedAt: 'desc' },
+          orderBy: { attemptNumber: 'desc' },
           include: { placementSitting: true },
         });
-        if (old && !(v.internalRelease && old.status === 'SUBMITTED')) {
-          if (
-            old.placementGoalScore !== b.goalLR ||
-            old.placementGoalSpeaking !== (b.goalSpeaking ?? null) ||
-            old.placementGoalWriting !== (b.goalWriting ?? null) ||
-            !(await tx.placementSitting.findUnique({ where: { attemptId: old.id } }))
-          )
-            throw stale();
-          return { attemptId: old.id, resumed: true };
+        if (old) {
+          if (!v.internalRelease) {
+            if (
+              old.placementGoalScore !== b.goalLR ||
+              old.placementGoalSpeaking !== (b.goalSpeaking ?? null) ||
+              old.placementGoalWriting !== (b.goalWriting ?? null) ||
+              !old.placementSitting
+            )
+              throw stale();
+            return { attemptId: old.id, resumed: true };
+          }
+          if (old.status !== 'SUBMITTED') {
+            if (!old.placementSitting) throw stale();
+            let oldSitting = old.placementSitting;
+            if (!['SUBMITTED', 'BLOCKED_REVIEW'].includes(oldSitting.phase)) {
+              const oldCtx = await this.owned(tx, actor, old.id);
+              oldSitting = await this.refresh(tx, oldCtx);
+            }
+            if (!['SUBMITTED', 'BLOCKED_REVIEW'].includes(oldSitting.phase)) {
+              const goalsChanged =
+                old.placementGoalScore !== b.goalLR ||
+                old.placementGoalSpeaking !== (b.goalSpeaking ?? null) ||
+                old.placementGoalWriting !== (b.goalWriting ?? null);
+              if (b.forceNew || goalsChanged) {
+                oldSitting = await this.block(
+                  tx,
+                  oldSitting,
+                  'SUPERSEDED_BY_LEARNER_NEW_ATTEMPT',
+                );
+              } else {
+                return { attemptId: old.id, resumed: true };
+              }
+            }
+          }
         }
         const a = await tx.testAttempt.create({
             data: {

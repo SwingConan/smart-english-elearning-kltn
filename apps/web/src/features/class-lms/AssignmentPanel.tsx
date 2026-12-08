@@ -429,12 +429,6 @@ export function AssignmentPanel({
                 <Settings2 className="size-4" aria-hidden="true" />
                 {settingsOpen ? 'Đóng cấu hình' : 'Cấu hình nộp bài'}
               </button>
-              <Link
-                className={button + ' text-sm'}
-                to={`/classroom/${classId}/activities/${activity.id}/grading`}
-              >
-                Chấm theo Rubric
-              </Link>
               {workspace.submissions && workspace.submissions.length > 0 ? (
                 <a
                   href={lmsLocalApi.submissionsZipUrl(classId, activity.id)}
@@ -665,7 +659,8 @@ export function AssignmentPanel({
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-8 text-center">
               <p className="text-sm font-semibold text-slate-700">Chưa có bài nộp nào trong lớp.</p>
               <p className="mt-1 text-xs text-slate-500">
-                Bài nháp chưa xác nhận của học viên không hiển thị cho đến khi học viên bấm &quot;Lưu bài nộp&quot;.
+                Khi học viên bấm &quot;Lưu bài nộp&quot;, bài làm cùng khung chấm điểm trực tiếp
+                (Điểm &amp; Nhận xét) sẽ hiển thị ngay tại đây để giảng viên chấm và công bố điểm.
               </p>
             </div>
           ) : (

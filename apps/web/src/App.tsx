@@ -152,6 +152,24 @@ const instructor = (element: ReactNode) => (
   <RoleRoute allowedRoles={['INSTRUCTOR']}>{element}</RoleRoute>
 );
 const admin = (element: ReactNode) => <PermissionRoute>{element}</PermissionRoute>;
+
+function AcademicTrackGuard({
+  allowedTrack,
+  children,
+}: {
+  allowedTrack: 'TRAINING' | 'STUDENT_AFFAIRS';
+  children: ReactNode;
+}) {
+  const { user } = useAuth();
+  if (
+    user?.role === 'ACADEMIC_MANAGER' &&
+    user.academicTrack &&
+    user.academicTrack !== allowedTrack
+  ) {
+    return <Navigate to="/workspace" replace />;
+  }
+  return <>{children}</>;
+}
 function StaffOperationsRoute({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   return user?.role === 'STUDENT' ? (
@@ -240,7 +258,9 @@ export function App() {
           path="workspace/admissions"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER', 'CASHIER']}>
-              <AdmissionsWorkspacePage />
+              <AcademicTrackGuard allowedTrack="STUDENT_AFFAIRS">
+                <AdmissionsWorkspacePage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -248,7 +268,9 @@ export function App() {
           path="workspace/inspection"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER', 'TEACHING_INSPECTOR', 'INSTRUCTOR']}>
-              <InspectionPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <InspectionPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -256,7 +278,9 @@ export function App() {
           path="workspace/certificates"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <CertificatesWorkspacePage />
+              <AcademicTrackGuard allowedTrack="STUDENT_AFFAIRS">
+                <CertificatesWorkspacePage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -272,7 +296,9 @@ export function App() {
           path="academic/session-engagement"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <SessionEngagementReviewPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <SessionEngagementReviewPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -288,7 +314,9 @@ export function App() {
           path="consultations"
           element={
             <RoleRoute allowedRoles={['STUDENT', 'INSTRUCTOR', 'ACADEMIC_MANAGER']}>
-              <ConsultationsPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <ConsultationsPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -372,7 +400,9 @@ export function App() {
           path="academic/quizzes"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <QuizCheckerPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <QuizCheckerPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -382,7 +412,9 @@ export function App() {
           path="knowledge/workspace"
           element={
             <RoleRoute allowedRoles={['INSTRUCTOR', 'ACADEMIC_MANAGER']}>
-              <KnowledgeWorkspacePage />
+              <AcademicTrackGuard allowedTrack="STUDENT_AFFAIRS">
+                <KnowledgeWorkspacePage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -393,7 +425,9 @@ export function App() {
           path="academic/grading"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AssignmentCheckerPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AssignmentCheckerPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -401,7 +435,9 @@ export function App() {
           path="academic/planning"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AcademicPlanningPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicPlanningPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -409,7 +445,9 @@ export function App() {
           path="academic/approvals"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AcademicApprovalsPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicApprovalsPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -417,7 +455,9 @@ export function App() {
           path="academic/programs/:id/versions"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AcademicVersionsPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicVersionsPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -427,7 +467,9 @@ export function App() {
             <RoleRoute
               allowedRoles={['ACADEMIC_MANAGER', 'INSTRUCTOR', 'STUDENT', 'TEACHING_INSPECTOR']}
             >
-              <AcademicCalendarPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicCalendarPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -435,7 +477,9 @@ export function App() {
           path="academic"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AcademicDashboardPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicDashboardPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -443,7 +487,9 @@ export function App() {
           path="academic/programs/:id"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER']}>
-              <AcademicProgramPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicProgramPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -451,7 +497,9 @@ export function App() {
           path="academic/classes/:id"
           element={
             <RoleRoute allowedRoles={['ACADEMIC_MANAGER', 'INSTRUCTOR', 'STUDENT']}>
-              <AcademicClassPage />
+              <AcademicTrackGuard allowedTrack="TRAINING">
+                <AcademicClassPage />
+              </AcademicTrackGuard>
             </RoleRoute>
           }
         />
@@ -508,7 +556,9 @@ export function App() {
           path="workspace/placement"
           element={
             <ProtectedRoute>
-              <PlacementWorkflowPage />
+              <AcademicTrackGuard allowedTrack="STUDENT_AFFAIRS">
+                <PlacementWorkflowPage />
+              </AcademicTrackGuard>
             </ProtectedRoute>
           }
         />
@@ -516,7 +566,9 @@ export function App() {
           path="workspace/placement/attempts/:attemptId"
           element={
             <ProtectedRoute>
-              <PlacementWorkflowReviewPage />
+              <AcademicTrackGuard allowedTrack="STUDENT_AFFAIRS">
+                <PlacementWorkflowReviewPage />
+              </AcademicTrackGuard>
             </ProtectedRoute>
           }
         />

@@ -405,7 +405,7 @@ export function StudentConsultationsPage() {
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#d6e6cc] pt-2.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2f581c]">
               <CheckCircle2 size={14} className="shrink-0 text-[#4d7439]" aria-hidden="true" />
-              Phòng Google Meet đang mở
+              Link Google Meet đã được duyệt · Sẵn sàng tham gia
             </span>
             <a
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#5f8b48] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#4d7439]"
@@ -426,9 +426,13 @@ export function StudentConsultationsPage() {
                   ? 'Buổi hẹn đã kết thúc.'
                   : b.linkBlockReason
                     ? 'Đường dẫn Meet đang được giảng viên cập nhật lại.'
-                    : hasLinkRevision
-                      ? 'Link Google Meet đã sẵn sàng và sẽ mở nút “Vào Meet” đúng giờ hẹn.'
-                      : 'Giảng viên sẽ cập nhật link Google Meet và mở nút “Vào Meet” trước giờ hẹn.'}
+                    : b.linkState === 'PENDING'
+                      ? 'Giảng viên đã gửi link Google Meet, đang chờ Quản lý Đào tạo phê duyệt.'
+                      : b.linkState === 'REJECTED'
+                        ? 'Giảng viên đang cập nhật lại link Google Meet cho buổi hẹn.'
+                        : hasLinkRevision
+                          ? 'Link Google Meet đã sẵn sàng cho buổi hẹn.'
+                          : 'Giảng viên đã xác nhận lịch hẹn và sẽ gửi link Google Meet trước giờ hẹn.'}
               </span>
             </p>
           )

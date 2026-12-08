@@ -165,11 +165,38 @@ export class CertificatesWorkspaceService {
           ("scopeType" = 'COURSE' AND "scopeId" = ${courseId})
           OR (${classOfferingId}::text IS NOT NULL AND "scopeType" = 'CLASS' AND "scopeId" = ${classOfferingId})
           OR ("scopeType" = 'GLOBAL' AND capability LIKE 'certificate.%')
+          OR (
+            capability LIKE 'certificate.%'
+            AND NOT EXISTS (
+              SELECT 1 FROM permission_grants tr
+              WHERE tr."userId" = ${actorId}::uuid
+                AND tr.capability IN ('academic.program.approve', 'academic.schedule.approve', 'academic.track.training')
+                AND tr."approvedBy" IS NOT NULL
+                AND tr."revokedAt" IS NULL
+                AND tr."effectiveAt" <= clock_timestamp()
+                AND (tr."expiresAt" IS NULL OR tr."expiresAt" > clock_timestamp())
+            )
+          )
+          OR (
+            "scopeType" = 'GLOBAL'
+            AND capability IN ('academic.track.student_affairs', 'class.read')
+            AND NOT EXISTS (
+              SELECT 1 FROM permission_grants tr
+              WHERE tr."userId" = ${actorId}::uuid
+                AND tr.capability = 'academic.track.training'
+                AND tr."approvedBy" IS NOT NULL
+                AND tr."revokedAt" IS NULL
+                AND tr."effectiveAt" <= clock_timestamp()
+                AND (tr."expiresAt" IS NULL OR tr."expiresAt" > clock_timestamp())
+            )
+          )
         )
       LIMIT 1
     `;
     if (!rows.length) {
-      throw new ForbiddenException('Scoped HVU authority grant required for this course or class');
+      throw new ForbiddenException(
+        'Tài khoản hiện chưa được cấp quyền quản lý chính sách hoàn thành hoặc chứng chỉ cho chương trình/lớp học này.',
+      );
     }
   }
 
@@ -503,13 +530,13 @@ export class CertificatesWorkspaceService {
     const blocked = activeConflicts.find((c) => c.reviewCount > 0 || c.certCount > 0);
     if (blocked) {
       throw new ConflictException(
-        `RETROACTIVE_POLICY_CHANGE_BLOCKED: Chính sách chính thức "${blocked.code}" đã có ${blocked.reviewCount} lượt xét duyệt và ${blocked.certCount} chứng chỉ trên phạm vi này; không được áp dụng hồi tố chính sách mới lên lớp/kết quả đã chốt.`,
+        `Chương trình hoặc lớp học này đã có chính sách chính thức "${blocked.code}" phát sinh ${blocked.reviewCount} lượt xét duyệt và ${blocked.certCount} chứng chỉ; hệ thống không cho phép ghi đè lên kết quả đã chốt.`,
       );
     }
 
     if (classOfferingId && activeConflicts.length > 0) {
       throw new ConflictException(
-        `RETROACTIVE_POLICY_CHANGE_BLOCKED: Lớp học đã có chính sách chính thức "${activeConflicts[0].code}" đang hiệu lực; không được ghi đè hồi tố lên lớp đang học.`,
+        `Lớp học này đã có chính sách chính thức "${activeConflicts[0].code}" đang áp dụng. Không thể ban hành chồng một chính sách chính thức khác lên cùng lớp.`,
       );
     }
   }
@@ -524,16 +551,31 @@ export class CertificatesWorkspaceService {
     );
 
     if (!input.code?.trim() || input.code.trim().length < 3) {
-      throw new BadRequestException('Policy code is required (min 3 chars)');
+      throw new BadRequestException('Vui lòng nhập mã chính sách tối thiểu 3 ký tự (ví dụ: POL-TOEIC-550).');
     }
     if (!input.title?.trim() || input.title.trim().length < 5) {
-      throw new BadRequestException('Policy title is required (min 5 chars)');
+      throw new BadRequestException('Vui lòng nhập tên chính sách rõ ràng (tối thiểu 5 ký tự).');
     }
     if (!input.description?.trim() || input.description.trim().length < 10) {
-      throw new BadRequestException('Policy description is required (min 10 chars)');
+      throw new BadRequestException('Vui lòng nhập mô tả điều kiện hoàn thành (tối thiểu 10 ký tự).');
     }
     if (!input.reason?.trim() || input.reason.trim().length < 10) {
-      throw new BadRequestException('Policy authoring reason is required (min 10 chars)');
+      throw new BadRequestException('Vui lòng nhập lý do ban hành/soạn thảo (tối thiểu 10 ký tự).');
+    }
+
+    if (input.classOfferingId && this.prisma.classOffering?.findUnique) {
+      const cls = await this.prisma.classOffering.findUnique({
+        where: { id: input.classOfferingId },
+        select: { id: true, courseId: true },
+      });
+      if (!cls) {
+        throw new NotFoundException('Không tìm thấy lớp học được chọn.');
+      }
+      if (cls.courseId !== input.courseId) {
+        throw new BadRequestException(
+          'Lớp học được chọn không thuộc chương trình đào tạo đang chọn. Vui lòng chọn đúng lớp của chương trình.',
+        );
+      }
     }
 
     const normalizedCriteria = this.validateAndNormalizeCriteria(input.criteria);
@@ -595,7 +637,9 @@ export class CertificatesWorkspaceService {
       return created;
     } catch (e) {
       if (/23505|unique/i.test(String(e))) {
-        throw new ConflictException('Policy code already exists');
+        throw new ConflictException(
+          `Mã chính sách "${input.code.trim()}" đã tồn tại trên hệ thống. Vui lòng đặt một mã khác.`,
+        );
       }
       throw e;
     }
@@ -604,14 +648,14 @@ export class CertificatesWorkspaceService {
   async updateDraftPolicy(actorId: string, policyId: string, input: UpdateDraftPolicyInput) {
     this.assertEnabled();
     if (!input.reason?.trim() || input.reason.trim().length < 10) {
-      throw new BadRequestException('Update reason must be at least 10 characters');
+      throw new BadRequestException('Vui lòng nhập lý do cập nhật bản nháp (tối thiểu 10 ký tự).');
     }
 
     const [policy] = await this.prisma.$queryRaw<any[]>`
       SELECT * FROM w09_completion_policies WHERE id = ${policyId}::uuid
     `;
     if (!policy) {
-      throw new NotFoundException('Completion policy not found');
+      throw new NotFoundException('Không tìm thấy chính sách hoàn thành.');
     }
 
     await this.assertHvuScopedGrant(
@@ -623,17 +667,17 @@ export class CertificatesWorkspaceService {
 
     if (policy.state !== 'DRAFT') {
       throw new ConflictException(
-        `RETROACTIVE_POLICY_CHANGE_BLOCKED: Chính sách đang ở trạng thái ${policy.state}, không thể chỉnh sửa trực tiếp sau khi đã duyệt hoặc chốt kết quả.`,
+        'Chính sách này đã được phê duyệt hoặc chốt kết quả nên không thể chỉnh sửa trực tiếp.',
       );
     }
 
     const nextTitle = input.title?.trim() ?? policy.title;
     const nextDescription = input.description?.trim() ?? policy.description;
     if (nextTitle.length < 5) {
-      throw new BadRequestException('Policy title is required (min 5 chars)');
+      throw new BadRequestException('Vui lòng nhập tên chính sách rõ ràng (tối thiểu 5 ký tự).');
     }
     if (nextDescription.length < 10) {
-      throw new BadRequestException('Policy description is required (min 10 chars)');
+      throw new BadRequestException('Vui lòng nhập mô tả điều kiện hoàn thành (tối thiểu 10 ký tự).');
     }
 
     const normalizedCriteria = this.validateAndNormalizeCriteria(input.criteria);

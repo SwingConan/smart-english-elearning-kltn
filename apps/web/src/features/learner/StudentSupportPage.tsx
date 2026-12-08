@@ -6,6 +6,7 @@ import {
   Paperclip,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
 import { ApiError } from '@/lib/api-client';
 import {
@@ -77,6 +78,13 @@ export function StudentSupportPage() {
       reference: string;
       attachedCount?: number;
     }>(),
+    [completionModal, setCompletionModal] = useState<{
+      id?: string;
+      reference: string;
+      topicTitle: string;
+      attachedCount?: number;
+      uploadFailed?: boolean;
+    } | null>(null),
     [selectedFiles, setSelectedFiles] = useState<File[]>([]),
     [attachmentError, setAttachmentError] = useState(''),
     [pendingUploadTicket, setPendingUploadTicket] = useState<{
@@ -179,6 +187,8 @@ export function StudentSupportPage() {
       website: '',
     };
     const filesToUpload = [...selectedFiles];
+    const selectedTopicTitle =
+      topics?.find((item) => item.id === topic)?.title ?? 'Hỗ trợ học viên';
     try {
       const result = await supportPost<{ id?: string; reference: string }>(
         '/public/tickets',
@@ -189,9 +199,22 @@ export function StudentSupportPage() {
       setDescription('');
       setConsent(false);
       if (result.id && filesToUpload.length > 0) {
-        await uploadTicketFiles(result.id, result.reference, filesToUpload);
+        const uploadedCount = await uploadTicketFiles(result.id, result.reference, filesToUpload);
+        setCompletionModal({
+          id: result.id,
+          reference: result.reference,
+          topicTitle: selectedTopicTitle,
+          attachedCount: uploadedCount > 0 ? uploadedCount : 0,
+          uploadFailed: uploadedCount < 0,
+        });
       } else {
         setReceipt({ ...result });
+        setCompletionModal({
+          id: result.id,
+          reference: result.reference,
+          topicTitle: selectedTopicTitle,
+          attachedCount: 0,
+        });
       }
       await load();
     } catch (e) {
@@ -593,6 +616,111 @@ export function StudentSupportPage() {
           )}
         </section>
       </div>
+
+      {completionModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="support-submit-complete-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          onClick={() => setCompletionModal(null)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-[#f2f8ee] to-white px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#e3f1da] text-[#3d6b27]">
+                  <CheckCircle2 size={22} aria-hidden="true" />
+                </span>
+                <div>
+                  <h2
+                    id="support-submit-complete-title"
+                    className="text-base font-extrabold text-slate-900"
+                  >
+                    Gửi yêu cầu hỗ trợ hoàn tất!
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Yêu cầu đã được ghi nhận vào hệ thống trung tâm
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompletionModal(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Đóng thông báo hoàn tất"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-3 px-5 py-4 text-sm text-slate-700">
+              <p className="text-xs leading-relaxed text-slate-600">
+                Bộ phận hỗ trợ học viên sẽ kiểm tra và phản hồi trực tiếp trên hệ thống trong thời
+                gian sớm nhất. Bạn có thể theo dõi tiến độ xử lý tại danh sách phiếu bên phải.
+              </p>
+
+              <div className="space-y-1.5 rounded-xl border border-[#d6e6cb] bg-[#f7fbf4] p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-slate-500">Chủ đề:</span>
+                  <strong className="text-right font-semibold text-slate-900">
+                    {completionModal.topicTitle}
+                  </strong>
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-slate-500">Mã tham chiếu:</span>
+                  <strong className="break-all text-right font-mono font-bold text-[#2f581c]">
+                    {completionModal.reference}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Trạng thái hiện tại:</span>
+                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
+                    Chờ nhân viên tiếp nhận
+                  </span>
+                </div>
+                {typeof completionModal.attachedCount === 'number' &&
+                  completionModal.attachedCount > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Tệp đính kèm:</span>
+                      <strong className="font-semibold text-slate-800">
+                        {completionModal.attachedCount} tệp
+                      </strong>
+                    </div>
+                  )}
+              </div>
+
+              {completionModal.uploadFailed && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  Phiếu đã được tạo thành công nhưng tệp đính kèm chưa tải lên xong. Bạn có thể đóng
+                  cửa sổ này và bấm <strong>Thử tải lại tệp</strong> ngay trên trang.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setCompletionModal(null)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                Đóng
+              </button>
+              {completionModal.id && (
+                <Link
+                  to={'/student/support/tickets/' + completionModal.id}
+                  onClick={() => setCompletionModal(null)}
+                  className="rounded-xl bg-[#4d7439] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#3d5e2d]"
+                >
+                  Mở chi tiết phiếu vừa gửi
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

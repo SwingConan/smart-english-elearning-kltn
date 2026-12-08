@@ -82,6 +82,67 @@ BEGIN
 END;
 $$;
 ALTER FUNCTION br136_bank_check.assert_target() OWNER TO wave01;
+CREATE OR REPLACE FUNCTION public.w04b_actor(cap text DEFAULT NULL)
+RETURNS uuid
+LANGUAGE plpgsql
+AS $$
+DECLARE a UUID; r TEXT;
+BEGIN
+  PERFORM pg_advisory_xact_lock(842030);
+  IF current_database() !~ '^v2_wave01_dev_test_w04b_[a-z0-9_]+$'
+     OR current_user <> 'wave01'
+     OR current_schema() <> 'public'
+     OR inet_server_port() NOT IN (55401, 5432)
+     OR host(inet_server_addr()) <> '127.0.0.1'
+     OR coalesce(current_setting('data_directory', true), '') = ''
+     OR shobj_description((SELECT oid FROM pg_database WHERE datname = current_database()), 'pg_database') IS DISTINCT FROM 'SMART_ENGLISH_DISPOSABLE_E2E_V1'
+  THEN
+    RAISE EXCEPTION 'W04B_PRIVATE_DEV_ONLY' USING ERRCODE = '42501';
+  END IF;
+  SELECT u.id, u.role::text INTO a, r
+  FROM users u
+  JOIN user_sessions s ON s.sess->>'userId' = u.id::text
+  WHERE u.id::text = current_setting('app.class_lms_actor', true)
+    AND s.sid = current_setting('app.class_lms_session', true)
+    AND s.expire > clock_timestamp()
+    AND u.status = 'ACTIVE'
+    AND (
+      u.email LIKE '%@example.invalid'
+      OR (
+        current_setting('app.placement_internal_release', true) = 'PO_INTERNAL_20261113'
+        AND EXISTS (
+          SELECT 1 FROM placement_internal_releases
+          WHERE "decisionId" = 'PO_INTERNAL_20261113' AND active = true
+        )
+      )
+    );
+  IF current_setting('app.placement_internal_release', true) = 'PO_INTERNAL_20261113' THEN
+    PERFORM br136_bank_check.assert_target();
+  END IF;
+  IF a IS NULL THEN
+    RAISE EXCEPTION 'W04B_CURRENT_SESSION_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+  IF cap IS NOT NULL AND (
+    r IS DISTINCT FROM CASE WHEN cap IN ('placement.source.author', 'placement.rubric.author') THEN 'INSTRUCTOR' ELSE 'ACADEMIC_MANAGER' END
+    OR NOT EXISTS (
+      SELECT 1 FROM permission_grants g
+      WHERE g."userId" = a
+        AND g.capability = cap
+        AND g."scopeType" = 'GLOBAL'
+        AND g."scopeId" IS NULL
+        AND g."approvedBy" IS NOT NULL
+        AND g."approvedAt" <= clock_timestamp()
+        AND g."effectiveAt" <= clock_timestamp()
+        AND g."expiresAt" > clock_timestamp()
+        AND g."revokedAt" IS NULL
+    )
+  ) THEN
+    RAISE EXCEPTION 'W04B_EXPLICIT_GRANT_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+  RETURN a;
+END
+$$;
+ALTER FUNCTION public.w04b_actor(text) OWNER TO wave01;
 SELECT 'RESTORED_USERS=' || count(*) FROM users;
 SELECT 'RESTORED_CLASSES=' || count(*) FROM class_offerings;
 SQL

@@ -890,6 +890,33 @@ export function KnowledgeWorkspacePage() {
     )
       setTick((x) => x + 1);
   }
+  async function fastPublishRevision(revId: string, startState: string, startLockVersion: number) {
+    let lock = startLockVersion;
+    if (startState === 'DRAFT' || startState === 'REJECTED') {
+      const okSub = await writes.write('revisions/' + revId + '/submit', {
+        expectedLockVersion: lock,
+        reason,
+        rightsConfirmed: confirmed,
+      });
+      if (!okSub) return;
+      lock += 1;
+    }
+    if (startState === 'DRAFT' || startState === 'REJECTED' || startState === 'SUBMITTED') {
+      const okRev = await writes.write('revisions/' + revId + '/review', {
+        expectedLockVersion: lock,
+        reason,
+        rightsConfirmed: true,
+      });
+      if (!okRev) return;
+      lock += 1;
+    }
+    const okPub = await writes.write('revisions/' + revId + '/publish', {
+      expectedLockVersion: lock,
+      reason,
+      rightsConfirmed: true,
+    });
+    if (okPub) setTick((x) => x + 1);
+  }
   return (
     <WorkShell>
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
@@ -1178,6 +1205,7 @@ export function KnowledgeWorkspacePage() {
                     busy={writes.busy || reason.trim().length < 10}
                     confirmed={confirmed}
                     act={act}
+                    fastPublish={fastPublishRevision}
                   />
                 </div>
               </div>
@@ -1262,12 +1290,14 @@ function EntryCard({
   busy,
   confirmed,
   act,
+  fastPublish,
 }: {
   entry: Entry;
   capabilities: Workspace['capabilities'];
   busy: boolean;
   confirmed: boolean;
   act: (path: string, v: number) => Promise<void>;
+  fastPublish: (revId: string, startState: string, startLockVersion: number) => Promise<void>;
 }) {
   return (
     <section className="space-y-4 rounded-2xl border bg-white p-5">
@@ -1358,13 +1388,23 @@ function EntryCard({
                 <Link className={button} to={'/knowledge/editor/' + r.id}>
                   Sửa nháp kiến thức
                 </Link>
-                <button
-                  className={button}
-                  disabled={busy}
-                  onClick={() => void act('revisions/' + r.id + '/submit', r.lockVersion)}
-                >
-                  Đề nghị học vụ duyệt
-                </button>
+                {c.review && c.publish ? (
+                  <button
+                    className="rounded-xl bg-[#4d7439] px-4 py-2 text-xs font-bold text-white hover:bg-[#3d5e2d] disabled:opacity-50"
+                    disabled={busy || !confirmed}
+                    onClick={() => void fastPublish(r.id, r.state, r.lockVersion)}
+                  >
+                    Công bố trực tiếp
+                  </button>
+                ) : (
+                  <button
+                    className={button}
+                    disabled={busy}
+                    onClick={() => void act('revisions/' + r.id + '/submit', r.lockVersion)}
+                  >
+                    Gửi Học vụ duyệt
+                  </button>
+                )}
               </>
             )}
             {c.author && i === 0 && r.state === 'PUBLISHED' && (
@@ -1374,13 +1414,23 @@ function EntryCard({
             )}
             {r.state === 'SUBMITTED' && r.canReview && (
               <>
-                <button
-                  className={button}
-                  disabled={busy || !confirmed}
-                  onClick={() => void act('revisions/' + r.id + '/review', r.lockVersion)}
-                >
-                  Duyệt học thuật và nguồn
-                </button>
+                {r.canPublish ? (
+                  <button
+                    className="rounded-xl bg-[#4d7439] px-4 py-2 text-xs font-bold text-white hover:bg-[#3d5e2d] disabled:opacity-50"
+                    disabled={busy || !confirmed}
+                    onClick={() => void fastPublish(r.id, r.state, r.lockVersion)}
+                  >
+                    Duyệt &amp; Công bố ngay
+                  </button>
+                ) : (
+                  <button
+                    className={button}
+                    disabled={busy || !confirmed}
+                    onClick={() => void act('revisions/' + r.id + '/review', r.lockVersion)}
+                  >
+                    Duyệt học thuật và nguồn
+                  </button>
+                )}
                 <button
                   className={button}
                   disabled={busy}

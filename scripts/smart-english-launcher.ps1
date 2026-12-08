@@ -1,4 +1,4 @@
-param([ValidateSet('Start','Stop','Status','Access')][string]$Action='Start')
+﻿param([ValidateSet('Start','Stop','Status','Access')][string]$Action='Start')
 $ErrorActionPreference='Stop'
 $Root=Split-Path -Parent $PSScriptRoot
 $StateDir=Join-Path $Root '.local-storage\br136-launcher'

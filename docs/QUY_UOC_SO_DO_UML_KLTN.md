@@ -1,0 +1,38 @@
+# Trí nhớ về sơ đồ Activity và Sequence
+
+Quy ước đã chốt với Lê Hữu Lợi cho mục 3.5 của báo cáo Smart English TOEIC. Nhóm 7 là mẫu về ký hiệu, cách đặt chữ, tỉ lệ và bố trí luồng. Tên vai trò, thao tác, dữ liệu và phản hồi phải lấy từ đề tài Smart English.
+
+## Bộ hình đã duyệt
+
+| Bộ hình | Mẫu đối chiếu |
+| --- | --- |
+| [Activity, bản v02](<TaiLieu/Chương 3/Activity_26_Theo_Mau_Nhom_7_v02>) | [UC22](<TaiLieu/Chương 3/Activity_26_Theo_Mau_Nhom_7_v02/Activity_UC22.png>) cho luồng thẳng, [UC08](<TaiLieu/Chương 3/Activity_26_Theo_Mau_Nhom_7_v02/Activity_UC08.png>) cho nhánh điều kiện, [UC46](<TaiLieu/Chương 3/Activity_26_Theo_Mau_Nhom_7_v02/Activity_UC46.png>) cho nhiều thao tác độc lập |
+| [Sequence](<TaiLieu/Chương 3/Sequence_26_Theo_Mau_Nhom_7>) | [UC05](<TaiLieu/Chương 3/Sequence_26_Theo_Mau_Nhom_7/Sequence_UC05.png>) cho nhiều lượt tra cứu, [UC18](<TaiLieu/Chương 3/Sequence_26_Theo_Mau_Nhom_7/Sequence_UC18.png>) cho nhiều thực thể và xử lý song song, [UC46](<TaiLieu/Chương 3/Sequence_26_Theo_Mau_Nhom_7/Sequence_UC46.png>) cho hai người cùng vai trò nhưng khác trách nhiệm |
+
+Mốc duyệt ngày 03/12/2026. Mỗi bộ có 26 PNG, tương ứng với 26 bảng đặc tả được trình bày ở mục 3.5. Mỗi bảng đặc tả đi với một Activity và một Sequence. Khi phạm vi báo cáo thay đổi, lấy danh sách từ các bảng trong bản Word mới nhất. Các thư mục hình lưu cục bộ trong `docs/TaiLieu`.
+
+Nguồn đối chiếu hình thức gồm Hình 3.19, 3.35, 3.45 và 3.49 về Activity, cùng Hình 3.20, 3.34, 3.36 và 3.40 về Sequence trong báo cáo Nhóm 7. [Báo cáo Nhóm 7](<D:/Hữu Lợi/IUH/Học kì cuối/Khóa luận tốt ngiệp/Nhom07_NguyenThiAnh_NguyenNgocTuyenDuyen (1).docx>) · [Ghi chú đối chiếu 23 Sequence](<TaiLieu/Chương 3/Nghien_cuu_Sequence_Nhom_7/Doi_chieu_Sequence_Nhom_7.md>)
+
+## Activity
+
+- **Luồng nghiệp vụ.** Chia hai làn dọc, bên trái là tác nhân với tên vai trò phù hợp, bên phải là Hệ thống. Diễn đạt hành động bằng động từ và đối tượng cụ thể. Đặt thao tác và phản hồi tương ứng gần nhau. Giữ điều kiện làm thay đổi đường đi, còn các kiểm tra dẫn đến cùng cách xử lý có thể viết chung trong một ô ngắn.
+- **Điểm rẽ.** Hình thoi quyết định đứng ngay sau thao tác lựa chọn hoặc bước kiểm tra. Ghi điều kiện ngắn sát mũi tên. Một lựa chọn giữa ba thao tác có thể dùng một hình thoi với ba đường ra. Với các thao tác độc lập như đề xuất, xét duyệt và thu hồi trong UC46, mỗi đường vào đúng thao tác đã chọn rồi đi đến kết thúc. Chức năng đi theo một đường, như nộp bài tập trong UC22, vẽ thẳng qua các bước.
+- **Đường nối và điểm kết thúc.** Dùng mũi tên liền, đầu mở, rẽ vuông góc. Bỏ connector A, B, C và các điểm nối qua trang. Chỉ vẽ đường quay lại khi thao tác thực sự được làm lại, nối về đúng ô hành động. Ưu tiên đưa nhánh lỗi ngắn sang cạnh bước kiểm tra. Các nhánh thay thế có cùng điểm đi tiếp hoặc kết thúc hội lại ở một Merge Node. Từ Merge Node đi một đường đến bước chung hoặc nút kết thúc. Một luồng duy nhất nối thẳng đến nút kết thúc.
+- **Hình thức.** Nền trắng, khung và đường chia làn màu đen, ô thao tác xám `#c0c0c0` bo góc, Arial thường. Nút bắt đầu là chấm đen, nút kết thúc là chấm đen có vòng ngoài. Để hình thoi nhỏ và đường đi thoáng. Bản v02 dùng khung cơ sở rộng 1.113 px, cỡ chữ trong ô 15 px và nhãn điều kiện 14 px. PNG xuất ở 2×, cao theo số hàng thực tế.
+- **Rà hình.** Lần theo mũi tên từ đầu đến cuối cho từng lựa chọn. Kiểm tra mọi nút đều có đường vào và ra phù hợp, không có đường đè chữ, xuyên qua ô hoặc cắt đường khác khi còn cách đi rõ hơn. Đọc lại các nhãn ở kích thước chèn Word.
+
+## Sequence
+
+- **Chọn thành phần theo trách nhiệm thực tế.** Dùng hình người cho Actor, ký hiệu Boundary cho giao diện `GD_…`, Control cho xử lý `CTRL_…` và Entity cho dữ liệu nghiệp vụ `Entity_…`. Tên đối tượng ngắn, chỉ rõ đối tượng nào đang tham gia. Có thể dùng nhiều giao diện, Control hoặc Entity nếu chúng thực sự có trao đổi. Một thao tác chỉ xử lý trên giao diện có thể dừng ở Boundary. Với thanh toán, Ngân hàng hoặc SePay chỉ xuất hiện khi thật sự tham gia luồng đó. Dùng đối tượng tạo mới giữa luồng khi hành động tạo là điều cần thể hiện. Việc lưu một bản ghi có thể ghi bằng thông điệp đến Entity hiện có.
+- **Nhãn theo hai mức.** Thao tác của tác nhân và phản hồi trên giao diện viết bằng tiếng Việt, ví dụ *Mở Danh mục khóa học TOEIC* và *Hiển thị danh sách khóa học*. Lời gọi nội bộ có thể dùng tên hàm không dấu, động từ đúng và ít tham số, ví dụ `getPublishedCourses(query)` ở giao diện gọi Control và `findPublishedCourses(query)` ở Control đọc từ Entity. Tên thao tác ở mức mô hình cần có căn cứ từ hành vi thực tế. Lược endpoint, đường dẫn giao diện, tên biến hạ tầng và mã lỗi nội bộ.
+- **Phản hồi và cách đánh số.** Nét liền với mũi tên tam giác đặc cho lời gọi đồng bộ. Nét đứt với đầu mở cho phản hồi, hướng từ bên trả về bên gọi. Trong bộ đã duyệt, đường Entity trả dữ liệu có thể ghi `SETTT(courses, total)` theo cách trình bày học từ Nhóm 7. Đọc nhãn này là *trả dữ liệu vừa lấy*. Phản hồi từ Control về giao diện có thể ghi tiếng Việt như *Trả danh sách khóa học và thông tin phân trang*. Dùng số nguyên cho thao tác chính và số phân cấp cho thông điệp liên quan. Ví dụ sau lời gọi `1.2`, yêu cầu đọc Entity là `1.2.1`, Entity trả dữ liệu là `1.2.2` và Control trả dữ liệu về giao diện là `1.3`. Rà số khớp lời gọi và tránh trùng số trong cùng hình.
+- **Thể hiện nhánh đúng lúc.** Dùng `alt` cho các kết quả loại trừ nhau, `opt` cho thao tác có điều kiện, `loop` cho xử lý lặp và `par` khi các lượt xử lý thực sự song song. Đặt khung tại thời điểm phát sinh điều kiện, bao quanh các đối tượng và thông điệp liên quan. Ghi điều kiện ngắn bằng tiếng Việt. Đưa lời giải thích dài về đặc tả, bỏ ô Note và các đầu đường sống chữ nhật mô tả hạ tầng như trình duyệt hoặc kho tệp.
+- **Tỉ lệ theo mẫu.** Nền trắng, Arial thường, đường sống dọc nét đứt, đầu đối tượng và thanh kích hoạt xanh nhạt. Vòng tròn Boundary lệch sang phải của trục, vòng tròn Control và Entity gần trùng trục. Hình tham chiếu 3.34 của Nhóm 7 rộng khoảng 1.430 px, với độ lệch Boundary khoảng 17–19 px và phần tô trong thanh kích hoạt khoảng 5 px. Dùng các số này làm mốc tỉ lệ khi đổi kích thước. Căn khoảng cách cột theo tên đối tượng và độ dài thông điệp. Kéo thanh kích hoạt theo đúng khoảng xử lý. Lời gọi nội bộ quay về chính đường sống có thể dùng mũi tên gấp khúc. Bố trí chiều cao theo số lượt tương tác và khoảng cách cần đọc rõ từng nhãn.
+- **Rà hình.** Đọc từ trên xuống và kiểm tra từng mũi tên có bên gửi, bên nhận, mục đích và kết quả rõ. Soát đầu mũi tên, số phân cấp, thanh kích hoạt, điều kiện trong khung và vị trí nhãn. Giữ đủ trình tự nghiệp vụ ở chức năng dài. Chọn một hình trong bộ đã duyệt có độ phức tạp tương đương để so chữ, nét, tỉ lệ và mật độ.
+
+## Từ đặc tả đến PNG
+
+1. Mở đúng bảng đặc tả của UC trong bản Word hiện hành. Xác nhận vai trò, đầu vào, thao tác, điều kiện, thông báo và trạng thái qua giao diện cùng mã nguồn liên quan. Nếu có điều chưa kiểm chứng được, ghi riêng để làm rõ trước khi chốt hình.
+2. Viết luồng chính và các nhánh ảnh hưởng đến kết quả. Activity cần trả lời ai làm gì và bước kế tiếp đi đâu. Sequence cần chỉ ra thành phần nào gửi yêu cầu gì cho thành phần nào và phản hồi được dùng ra sao.
+3. Dựng hình bằng công cụ vẽ UML hoặc vector với vị trí chữ, biểu tượng và đường nối xác định. Kết xuất PNG nền trắng, độ phân giải cao. Bộ đã duyệt được kết xuất từ đồ họa vector. Giữ lề vừa đủ và để tiêu đề, số hình, chú thích trong Word.
+4. Mở PNG để đọc như người mới xem quy trình, sau đó đối chiếu như người chấm báo cáo. So từng hình với đặc tả và hình còn lại của cùng UC. Chỉ chuyển sang bước tích hợp Word sau khi anh Lợi duyệt bộ hình và yêu cầu tích hợp.

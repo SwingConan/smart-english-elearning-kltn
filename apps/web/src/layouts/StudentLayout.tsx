@@ -26,7 +26,6 @@ const STUDENT_SIDEBAR_LINKS = [
   { to: '/consultations', label: 'Đặt lịch tư vấn 1:1', icon: Compass },
   { to: '/support', label: 'Hỗ trợ học viên', icon: Headphones },
   { to: '/completion', label: 'Hoàn thành & Chứng chỉ', icon: FileCheck2 },
-  { to: '/practice-tests', label: 'Luyện đề TOEIC', icon: BookOpenCheck },
   { to: '/profile', label: 'Hồ sơ cá nhân', icon: UserCircle },
 ];
 

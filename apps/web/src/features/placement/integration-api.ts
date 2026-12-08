@@ -90,7 +90,13 @@ export const placementIntegration = {
   config: (signal?: AbortSignal) =>
     apiFetch<PlacementIntegrationConfig>(root + '/config', { signal }),
   start: async (
-    b: Goals & { mode: Mode; sourceVersionId: string; policyId?: string; idempotencyKey: string },
+    b: Goals & {
+      mode: Mode;
+      sourceVersionId: string;
+      policyId?: string;
+      forceNew?: boolean;
+      idempotencyKey: string;
+    },
   ) => {
     if (b.policyId) {
       const result = await apiFetch<{ attemptId: string; resumed: boolean }>(

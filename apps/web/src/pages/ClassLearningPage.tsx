@@ -1,6 +1,7 @@
 import { classCodeLabel, demoText } from '@/features/demo/presentation';
 import { learnerClassLabel } from '@/features/enrollments/presentation';
 import { AssignmentPanel } from '@/features/class-lms/AssignmentPanel';
+import { ClassChatPanel } from '@/features/class-lms/ClassChatPanel';
 import { LocalAttendancePanel } from '@/features/class-lms/LocalAttendancePanel';
 import { LocalQuizPanel } from '@/features/class-lms/LocalQuizPanel';
 import {
@@ -61,8 +62,8 @@ import {
   ClipboardList,
   FileText,
   HelpCircle,
+  MessageSquare,
   UserCheck,
-  Video,
   Edit3,
   Plus,
   Search,
@@ -85,7 +86,8 @@ function ClassLearningContent() {
     initialTab === 'info' ||
     initialTab === 'students' ||
     initialTab === 'grades' ||
-    initialTab === 'progress'
+    initialTab === 'progress' ||
+    initialTab === 'chat'
       ? initialTab
       : location.pathname.endsWith('/completion')
         ? 'progress'
@@ -294,12 +296,12 @@ function ClassLearningContent() {
                 )}
               </div>
 
-              {/* Signature IUH tab bar (5 in-page tabs for Instructor, 4 for Student) */}
+              {/* Signature IUH tab bar (6 in-page tabs for Instructor, 5 for Student) */}
               <nav
                 className={
                   tree.editable
-                    ? 'grid grid-cols-2 gap-2 sm:grid-cols-5'
-                    : 'grid grid-cols-2 gap-2 sm:grid-cols-4'
+                    ? 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6'
+                    : 'grid grid-cols-2 gap-2 sm:grid-cols-5'
                 }
                 aria-label="Trong lớp"
               >
@@ -377,6 +379,18 @@ function ClassLearningContent() {
                     </Link>
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={() => selectTab('chat')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xs px-3 py-2.5 text-center text-sm transition ${
+                    activeTab === 'chat'
+                      ? 'bg-[#76a35e] font-semibold text-white'
+                      : 'bg-[#dee2e6] font-medium text-slate-700 hover:bg-slate-300'
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Trao đổi trực tuyến</span>
+                </button>
               </nav>
 
               {activeTab === 'course' && (
@@ -498,14 +512,6 @@ function ClassLearningContent() {
                           >
                             Tiến độ học tập →
                           </Link>
-                          {tree.sessionEngagementEnabled && (
-                            <Link
-                              to={'/classroom/' + classId + '/attendance?mode=attendance'}
-                              className="text-[#2f7d32] hover:underline"
-                            >
-                              Điểm danh theo buổi chính thức →
-                            </Link>
-                          )}
                         </td>
                       </tr>
                     </tbody>
@@ -519,6 +525,9 @@ function ClassLearningContent() {
                         <Calendar className="h-4 w-4" aria-hidden="true" />
                         Buổi học đã công bố ({tree.officialSessions.length} buổi)
                       </h2>
+                      <p className="text-xs text-slate-500">
+                        Điểm danh được thực hiện trong mục Khóa học và tổng hợp tại tab Tiến độ học tập.
+                      </p>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {tree.officialSessions.map((ts, idx) => (
@@ -526,36 +535,47 @@ function ClassLearningContent() {
                           key={ts.id}
                           className="rounded border border-slate-200 bg-white p-3.5 text-xs space-y-1.5"
                         >
-                          <p className="font-semibold text-slate-900">
-                            Buổi #{idx + 1} ·{' '}
-                            {new Intl.DateTimeFormat('vi-VN', {
-                              timeZone: 'Asia/Ho_Chi_Minh',
-                            }).format(new Date(ts.startsAt))}
-                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-semibold text-slate-900">
+                              Buổi #{idx + 1} ·{' '}
+                              {new Intl.DateTimeFormat('vi-VN', {
+                                timeZone: 'Asia/Ho_Chi_Minh',
+                              }).format(new Date(ts.startsAt))}
+                            </p>
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              {ts.modality === 'ONLINE'
+                                ? 'Trực tuyến'
+                                : ts.modality === 'HYBRID'
+                                  ? 'Kết hợp'
+                                  : 'Trực tiếp'}
+                            </span>
+                          </div>
                           <p className="text-slate-600">
                             {schoolTime(ts.startsAt)} – {schoolTime(ts.endsAt)}
-                            {ts.room ? ` · Phòng ${ts.room.code}` : ''}
+                            {ts.room
+                              ? ` · Phòng ${ts.room.code}`
+                              : ts.modality === 'ONLINE'
+                                ? ' · Google Meet'
+                                : ''}
                           </p>
-                          <div className="flex flex-wrap gap-3 pt-1">
-                            {ts.approvedMeetUrl && (
-                              <a
-                                href={ts.approvedMeetUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="font-semibold text-[#e66f2b] hover:underline"
-                              >
-                                Vào Google Meet
-                              </a>
-                            )}
-                            {tree.sessionEngagementEnabled && (
-                              <Link
-                                className="font-semibold text-[#2f7d32] hover:underline"
-                                to={`/classroom/${classId}/attendance?sessionId=${ts.id}&mode=attendance`}
-                              >
-                                Mở điểm danh buổi #{idx + 1} →
-                              </Link>
-                            )}
-                          </div>
+                          {(ts.approvedMeetUrl || ts.modality !== 'OFFLINE') && (
+                            <div className="flex flex-wrap items-center gap-3 pt-1">
+                              {ts.approvedMeetUrl ? (
+                                <a
+                                  href={ts.approvedMeetUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="font-semibold text-[#e66f2b] hover:underline"
+                                >
+                                  Vào Google Meet →
+                                </a>
+                              ) : (
+                                <span className="text-[11px] text-slate-500">
+                                  Link Google Meet cập nhật trước giờ học
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -603,6 +623,8 @@ function ClassLearningContent() {
                 localKinds={localKinds}
               />
             )}
+
+            {activeTab === 'chat' && <ClassChatPanel classId={classId} />}
 
             {activeTab === 'course' && (
               <>
@@ -1133,21 +1155,24 @@ function ClassLearningContent() {
 
           {chooser && (
             <ActivityChooser
-              showMeetOption={Boolean(
-                tree.sessionEngagementEnabled &&
-                  ((tree.class.modality ??
-                    overview?.classOffering?.modality ??
-                    academicDetail?.modality) !== 'OFFLINE' ||
-                    tree.officialSessions?.some(
-                      (s) => s.modality === 'ONLINE' || s.modality === 'HYBRID',
-                    )),
-              )}
               classId={classId}
               sectionId={chooser}
               close={() => setChooser(undefined)}
             />
           )}
               </>
+            )}
+
+            {activeTab !== 'chat' && (
+              <button
+                type="button"
+                onClick={() => selectTab('chat')}
+                className="fixed right-5 bottom-5 z-30 inline-flex items-center gap-2 rounded-full border border-emerald-700/20 bg-[#2f7d32] px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition hover:bg-[#256628] focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 print:hidden"
+              >
+                <span className="h-2 w-2 rounded-full bg-emerald-200 animate-pulse" aria-hidden="true" />
+                <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{tree.editable ? 'Trao đổi lớp học' : 'Nhắn Giảng viên'}</span>
+              </button>
             )}
         </>
       )}
@@ -1157,12 +1182,10 @@ function ClassLearningContent() {
 }
 
 export function ActivityChooser({
-  showMeetOption = false,
   classId,
   sectionId,
   close,
 }: {
-  showMeetOption?: boolean;
   classId: string;
   sectionId: string;
   close: () => void;
@@ -1191,16 +1214,6 @@ export function ActivityChooser({
         'Tạo hoạt động điểm danh ngay trong chủ đề này (tự đặt khung giờ check-in & mã tùy chọn, đồng bộ Lịch tháng và Sổ điểm).',
       icon: UserCheck,
     },
-    ...(showMeetOption
-      ? [
-          {
-            type: 'ONLINE_SESSION',
-            title: 'Buổi học online / Đề nghị Meet',
-            description: 'Đề xuất đường dẫn Google Meet HTTPS cho buổi học để học vụ duyệt.',
-            icon: Video,
-          },
-        ]
-      : []),
     {
       type: 'LOCAL_QUIZ_QUIZ',
       title: 'Quiz luyện tập (Trắc nghiệm & Tự luận)',
@@ -1301,11 +1314,7 @@ export function ActivityChooser({
                 navigate(
                   o.type === 'LOCAL_ATTENDANCE'
                     ? '/classroom/' + classId + '/sections/' + sectionId + '/attendance/new'
-                    : o.type === 'ATTENDANCE'
-                      ? '/classroom/' + classId + '/attendance?mode=attendance'
-                      : o.type === 'ONLINE_SESSION'
-                        ? '/classroom/' + classId + '/attendance?mode=meet'
-                        : o.type.startsWith('LOCAL_QUIZ')
+                    : o.type.startsWith('LOCAL_QUIZ')
                           ? '/classroom/' +
                             classId +
                             '/sections/' +
@@ -1488,8 +1497,23 @@ function Editor({
   }
 
   async function save(publish = false) {
-    if (type === 'ASSIGNMENT' && !draft.source && !draft.contentMarkdown.trim()) {
-      setError('Vui lòng nhập đề bài và hướng dẫn trước khi lưu bài tập.');
+    if (type !== 'RESOURCE' && !draft.source && !draft.contentMarkdown.trim()) {
+      setError(
+        type === 'ASSIGNMENT'
+          ? 'Vui lòng nhập đề bài và hướng dẫn trước khi lưu bài tập.'
+          : 'Vui lòng nhập nội dung bài học trước khi lưu.',
+      );
+      return;
+    }
+    if (
+      publish &&
+      type === 'RESOURCE' &&
+      !draft.source &&
+      !draft.resourceUrl.trim() &&
+      !file &&
+      !row?.file
+    ) {
+      setError('Vui lòng nhập liên kết HTTPS hoặc đính kèm tệp tài liệu trước khi xuất bản.');
       return;
     }
     setBusy(true);
@@ -1613,13 +1637,13 @@ function Editor({
           className="workspace-card space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
-            void save(type === 'ASSIGNMENT');
+            void save(true);
           }}
         >
           <p className="rounded-xl bg-amber-50 p-3.5 text-sm text-amber-950">
-            {type === 'ASSIGNMENT'
-              ? 'Lưu và xuất bản để học viên thấy bài tập và lịch đã đặt. Có thể lưu bản nháp để xuất bản sau. Chủ đề cần được công bố trước.'
-              : 'Lưu thành bản nháp. Xuất bản lại trong lớp để học viên thấy bản sửa. Lịch sử phiên bản cũ được giữ.'}
+            Bấm <strong>Lưu và xuất bản</strong> để học viên trong lớp thấy ngay nội dung này (học
+            phần chứa hoạt động cần được công bố trước), hoặc chọn <strong>Lưu bản nháp</strong> để
+            lưu tạm và xuất bản sau.
           </p>
           <label className="block text-sm font-semibold text-slate-700">
             Tiêu đề
@@ -1859,19 +1883,23 @@ function Editor({
               </p>
             </section>
           )}
-          <button disabled={busy || !draft.title.trim()} className={button}>
-            {busy ? 'Đang lưu…' : type === 'ASSIGNMENT' ? 'Lưu và xuất bản' : 'Lưu bản nháp'}
-          </button>
-          {type === 'ASSIGNMENT' && (
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={busy || !draft.title.trim()}
+              className="rounded-lg bg-[#76a35e] px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#658f50] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {busy ? 'Đang lưu…' : 'Lưu và xuất bản'}
+            </button>
             <button
               type="button"
               disabled={busy || !draft.title.trim()}
-              className={button + ' ml-2'}
-              onClick={() => void save()}
+              className={button}
+              onClick={() => void save(false)}
             >
               Lưu bản nháp
             </button>
-          )}
+          </div>
         </form>
       )}
     </main>
@@ -1925,6 +1953,24 @@ function ActivityView({ classId, activityId }: { classId: string; activityId: st
       live = false;
     };
   }, [classId, activityId, reloadTick]);
+
+  async function publishCurrentDraft() {
+    if (!a || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await classLmsApi.write(classId, 'activities/' + activityId + '/publish', {
+        expectedLockVersion: a.lockVersion,
+      });
+      setReloadTick((t) => t + 1);
+    } catch {
+      setError(
+        'Chưa thể xuất bản hoạt động này. Hãy đảm bảo học phần đã được công bố và nội dung/tệp đính kèm đã đầy đủ.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function markAsDone() {
     if (!a || busy || a.progress === 'COMPLETED') return;
@@ -2032,6 +2078,16 @@ function ActivityView({ classId, activityId }: { classId: string; activityId: st
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-3">
+                {a.editable && !localKind && a.state !== 'PUBLISHED' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void publishCurrentDraft()}
+                    className="rounded bg-[#76a35e] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#658f50] disabled:opacity-50"
+                  >
+                    {busy ? 'Đang xuất bản…' : 'Xuất bản ngay'}
+                  </button>
+                )}
                 {a.editable && !localKind && (
                   <Link
                     to={

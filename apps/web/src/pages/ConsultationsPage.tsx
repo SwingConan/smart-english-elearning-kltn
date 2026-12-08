@@ -65,6 +65,7 @@ export type ConsultationBooking = {
   profileNumber: number;
   version: number;
   linkRevision?: number | null;
+  linkState?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
   joinUrl: string | null;
   linkBlockReason?: string | null;
   changes?: { id: string; kind: string; state: string; reason?: string }[] | null;
@@ -119,6 +120,8 @@ type Workspace = {
     id: string;
     bookingId: string;
     url: string | null;
+    reason?: string | null;
+    bookingTopic?: string | null;
     state: string;
     canReview: boolean;
     linkClear: boolean;
@@ -294,6 +297,14 @@ function toIsoWithVnOffset(localValue: string) {
   return localValue.length === 16 ? `${localValue}:00+07:00` : `${localValue}+07:00`;
 }
 
+function formatProposedMeetReason(rawReason: string) {
+  const trimmed = rawReason.trim();
+  if (!trimmed) {
+    return 'Đề xuất đường dẫn Google Meet riêng cho buổi tư vấn 1:1 với học viên';
+  }
+  return trimmed.length >= 10 ? trimmed : `Ghi chú giảng viên: ${trimmed}`;
+}
+
 function clockRange(startsAt: string, endsAt: string) {
   const start = new Intl.DateTimeFormat('vi-VN', {
     timeZone: TZ,
@@ -349,7 +360,7 @@ function StaffConsultationsPage() {
   // Per-booking inline action drawer
   const [drawer, setDrawer] = useState<{
     bookingId: string;
-    kind: 'meet' | 'cancel' | 'noshow' | 'dispute';
+    kind: 'confirm_meet' | 'meet' | 'cancel' | 'noshow' | 'dispute';
     parentId?: string;
   } | null>(null);
   const [drawerUrl, setDrawerUrl] = useState('');
@@ -435,6 +446,59 @@ function StaffConsultationsPage() {
   const send = (op: string, data: Record<string, unknown> = {}) =>
     void execute({ key: crypto.randomUUID(), op, ...data });
 
+  async function confirmAndProposeMeet(bookingId: string, url: string, rawReason: string) {
+    if (busy) return;
+    const cleanUrl = url.trim();
+    if (!isManualMeetUrl(cleanUrl)) {
+      setError(MANUAL_MEET_ERROR);
+      return;
+    }
+    const effectiveReason = formatProposedMeetReason(rawReason);
+    setBusy(true);
+    setError('');
+    setMessage('');
+    let confirmed = false;
+    try {
+      await apiFetch('/v2/consultations/commands', {
+        method: 'POST',
+        body: JSON.stringify({ key: crypto.randomUUID(), op: 'CONFIRM', id: bookingId }),
+      });
+      confirmed = true;
+      await apiFetch('/v2/consultations/commands', {
+        method: 'POST',
+        body: JSON.stringify({
+          key: crypto.randomUUID(),
+          op: 'LINK_PROPOSE',
+          id: bookingId,
+          url: cleanUrl,
+          reason: effectiveReason,
+        }),
+      });
+      setLast(null);
+      setDrawer(null);
+      setDrawerReason('');
+      setDrawerUrl('');
+      setMessage(
+        'Đã xác nhận lịch hẹn và gửi link Google Meet sang Quản lý Đào tạo phê duyệt.',
+      );
+      setRevision((x) => x + 1);
+    } catch (e) {
+      if (confirmed) {
+        setRevision((x) => x + 1);
+      }
+      setError(
+        e instanceof ApiError
+          ? e.message ||
+              (confirmed
+                ? 'Đã xác nhận lịch hẹn nhưng chưa gửi được link Meet (kiểm tra link không trùng lớp học).'
+                : 'Yêu cầu bị từ chối: phiên/quyền, lịch hoặc phiên bản đã đổi.')
+          : 'Không thể hoàn tất thao tác lúc này. Vui lòng kiểm tra lại và thử lại.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const actionBtn = (
     text: string,
     op: string,
@@ -458,10 +522,16 @@ function StaffConsultationsPage() {
     </button>
   );
 
+  const nowMs = Date.now();
+  const isPastConfirmed = (b: ConsultationBooking) =>
+    b.state === 'CONFIRMED' && new Date(b.endsAt).getTime() < nowMs;
+
   const pendingGvCount = bookings.filter((b) => b.state === 'PENDING_GV').length;
-  const confirmedCount = bookings.filter((b) => b.state === 'CONFIRMED').length;
+  const confirmedCount = bookings.filter(
+    (b) => b.state === 'CONFIRMED' && !isPastConfirmed(b),
+  ).length;
   const historyCount = bookings.filter(
-    (b) => !['HOLD', 'PENDING_GV', 'CONFIRMED'].includes(b.state),
+    (b) => !['HOLD', 'PENDING_GV', 'CONFIRMED'].includes(b.state) || isPastConfirmed(b),
   ).length;
   const activeAvailability = (workspace?.availability ?? []).filter((a) => a.active !== false);
   const weeklyDuplicateMap = activeAvailability.reduce<Record<string, number>>((acc, a) => {
@@ -473,16 +543,26 @@ function StaffConsultationsPage() {
   }, {});
 
   const sortedBookings = [...bookings].sort((a, b) => {
-    const rank = (s: string) => (s === 'PENDING_GV' ? 0 : s === 'CONFIRMED' ? 1 : 2);
-    const diff = rank(a.state) - rank(b.state);
-    if (diff !== 0) return diff;
-    return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+    const rank = (x: ConsultationBooking) =>
+      x.state === 'PENDING_GV'
+        ? 0
+        : x.state === 'CONFIRMED' && !isPastConfirmed(x)
+          ? 1
+          : 2;
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra < 2) {
+      return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+    }
+    return new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime();
   });
 
   const filteredBookings = sortedBookings.filter((b) => {
     if (bookingFilter === 'PENDING_GV') return b.state === 'PENDING_GV';
-    if (bookingFilter === 'CONFIRMED') return b.state === 'CONFIRMED';
-    if (bookingFilter === 'HISTORY') return !['HOLD', 'PENDING_GV', 'CONFIRMED'].includes(b.state);
+    if (bookingFilter === 'CONFIRMED') return b.state === 'CONFIRMED' && !isPastConfirmed(b);
+    if (bookingFilter === 'HISTORY')
+      return !['HOLD', 'PENDING_GV', 'CONFIRMED'].includes(b.state) || isPastConfirmed(b);
     return true;
   });
 
@@ -513,7 +593,7 @@ function StaffConsultationsPage() {
 
   const openDrawer = (
     bookingId: string,
-    kind: 'meet' | 'cancel' | 'noshow' | 'dispute',
+    kind: 'confirm_meet' | 'meet' | 'cancel' | 'noshow' | 'dispute',
     parentId?: string,
   ) => {
     if (drawer?.bookingId === bookingId && drawer.kind === kind && drawer.parentId === parentId) {
@@ -527,6 +607,20 @@ function StaffConsultationsPage() {
 
   return (
     <main className="section-shell min-w-0 space-y-5 py-6">
+      {isManager && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+          <Link
+            to="/academic/session-engagement"
+            className="rounded border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:border-[#76a35e] hover:text-[#2f5d1e]"
+          >
+            ← Đề xuất buổi học lớp (Link Meet · Đổi lịch · Điểm danh)
+          </Link>
+          <span className="rounded border border-[#76a35e] bg-[#76a35e] px-3 py-1.5 font-semibold text-white">
+            Duyệt hồ sơ &amp; Link tư vấn 1:1 (GV)
+            {managerPendingCount > 0 ? ` (${managerPendingCount} chờ duyệt)` : ''}
+          </span>
+        </div>
+      )}
       <header className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -808,6 +902,8 @@ function StaffConsultationsPage() {
                     l.teacherName ?? lb?.displayName,
                     l.learnerName ?? lb?.learnerName,
                     l.url,
+                    l.reason,
+                    l.bookingTopic,
                   ]);
                 })
                 .map((l) => {
@@ -848,11 +944,23 @@ function StaffConsultationsPage() {
                         {consultationReviewLabel(l.state)}
                       </span>
                     </div>
-                    <p className="break-all text-slate-700">
+                    <p className="break-all font-medium text-slate-800">
                       {l.linkClear
                         ? l.url
                         : 'Link trùng tài nguyên lớp, đã chặn. Giảng viên cần đề xuất link riêng mới.'}
                     </p>
+                    {l.linkClear && l.reason && (
+                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs text-slate-700">
+                        <span className="font-semibold text-slate-800">Ghi chú từ giảng viên:</span>{' '}
+                        <span>{l.reason}</span>
+                      </div>
+                    )}
+                    {l.bookingTopic && (
+                      <p className="text-xs text-slate-500">
+                        <span className="font-semibold text-slate-600">Nội dung học viên đặt hẹn:</span>{' '}
+                        {l.bookingTopic}
+                      </p>
+                    )}
                     {l.reviewReason && (
                       <p className="text-xs text-slate-600">Lý do quyết định: {l.reviewReason}</p>
                     )}
@@ -959,6 +1067,12 @@ function StaffConsultationsPage() {
                         ? l.url
                         : 'Link trùng tài nguyên lớp, đã chặn. Giảng viên cần đề xuất link riêng mới.'}
                     </p>
+                    {l.linkClear && l.reason && (
+                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 px-3 py-2 text-xs text-slate-700">
+                        <span className="font-semibold text-slate-800">Ghi chú từ giảng viên:</span>{' '}
+                        <span>{l.reason}</span>
+                      </div>
+                    )}
                     {l.reviewReason && (
                       <p className="text-xs text-slate-600">Lý do quyết định: {l.reviewReason}</p>
                     )}
@@ -1055,9 +1169,18 @@ function StaffConsultationsPage() {
                   const learnerDisplay = b.learnerName
                     ? accountLabel(b.learnerName)
                     : 'Học viên đặt lịch';
+                  const pastConfirmed = isPastConfirmed(b);
+                  const isConfirmMeetOpen =
+                    drawer?.bookingId === b.id && drawer.kind === 'confirm_meet';
                   const isMeetOpen =
                     drawer?.bookingId === b.id && drawer.kind === 'meet';
                   const linkedReview = workspace?.links.find((l) => l.bookingId === b.id);
+                  const effectiveMeetUrl =
+                    b.joinUrl ??
+                    (linkedReview?.state === 'APPROVED' && linkedReview.linkClear
+                      ? linkedReview.url
+                      : null);
+                  const effectiveMeetState = linkedReview?.state ?? b.linkState ?? null;
                   return (
                     <article
                       key={b.id}
@@ -1080,16 +1203,20 @@ function StaffConsultationsPage() {
                         </div>
                         <span
                           className={
-                            b.state === 'CONFIRMED' || b.state === 'COMPLETED'
-                              ? 'badge-published'
-                              : b.state === 'HOLD' ||
-                                  b.state === 'PENDING_GV' ||
-                                  b.state === 'REQUESTED'
-                                ? 'badge-pending'
-                                : 'badge-draft'
+                            pastConfirmed
+                              ? 'badge-draft'
+                              : b.state === 'CONFIRMED' || b.state === 'COMPLETED'
+                                ? 'badge-published'
+                                : b.state === 'HOLD' ||
+                                    b.state === 'PENDING_GV' ||
+                                    b.state === 'REQUESTED'
+                                  ? 'badge-pending'
+                                  : 'badge-draft'
                           }
                         >
-                          {status[b.state] ?? consultationBookingLabel(b.state)}
+                          {pastConfirmed
+                            ? 'Đã qua giờ hẹn'
+                            : (status[b.state] ?? consultationBookingLabel(b.state))}
                         </span>
                       </div>
 
@@ -1120,21 +1247,39 @@ function StaffConsultationsPage() {
 
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          {b.joinUrl ? (
+                          {effectiveMeetUrl && !pastConfirmed ? (
                             <a
                               className="inline-flex items-center gap-1.5 rounded-lg bg-[#f4f9f1] px-3 py-1.5 text-xs font-semibold text-[#2d581b] underline hover:bg-[#e5f2dd]"
-                              href={b.joinUrl}
+                              href={effectiveMeetUrl}
                               rel="noreferrer"
                               target="_blank"
                             >
                               <Video size={14} aria-hidden="true" />
-                              Mở phòng Google Meet
+                              Mở phòng Google Meet (Đã duyệt)
                             </a>
-                          ) : b.state === 'CONFIRMED' ? (
+                          ) : pastConfirmed ? (
                             <span className="text-xs text-slate-500">
-                              {linkedReview?.state === 'PENDING'
-                                ? 'Link Google Meet đã gửi, đang chờ Học vụ duyệt.'
-                                : 'Chưa có link Google Meet được duyệt cho buổi hẹn này.'}
+                              Buổi hẹn đã kết thúc.
+                            </span>
+                          ) : b.state === 'CONFIRMED' ? (
+                            <span
+                              className={
+                                effectiveMeetState === 'PENDING'
+                                  ? 'text-xs font-medium text-amber-800'
+                                  : effectiveMeetState === 'REJECTED'
+                                    ? 'text-xs font-medium text-rose-700'
+                                    : 'text-xs text-slate-500'
+                              }
+                            >
+                              {effectiveMeetState === 'PENDING'
+                                ? 'Đã gửi link Google Meet · Đang chờ Quản lý Đào tạo phê duyệt.'
+                                : effectiveMeetState === 'REJECTED'
+                                  ? 'Link Google Meet bị từ chối — vui lòng gửi lại link mới.'
+                                  : 'Chưa gửi link Google Meet cho Quản lý Đào tạo duyệt.'}
+                            </span>
+                          ) : b.state === 'PENDING_GV' ? (
+                            <span className="text-xs text-slate-500">
+                              Bấm &ldquo;Đồng ý &amp; Gửi link Meet&rdquo; để xác nhận giờ và chuyển link cho Quản lý Đào tạo duyệt.
                             </span>
                           ) : null}
                         </div>
@@ -1142,66 +1287,75 @@ function StaffConsultationsPage() {
                         <div className="flex flex-wrap gap-2">
                           {b.state === 'PENDING_GV' && (
                             <>
-                              {actionBtn('Xác nhận lịch hẹn', 'CONFIRM', { id: b.id })}
+                              <button
+                                type="button"
+                                className="btn-primary px-3 py-1.5 text-xs"
+                                disabled={busy}
+                                onClick={() => openDrawer(b.id, 'confirm_meet')}
+                              >
+                                {isConfirmMeetOpen
+                                  ? 'Đóng khung gửi Meet'
+                                  : 'Đồng ý & Gửi link Meet'}
+                              </button>
+                              {actionBtn('Chỉ đồng ý giờ hẹn', 'CONFIRM', { id: b.id }, 'secondary')}
                               {actionBtn('Từ chối', 'REJECT', { id: b.id }, 'danger')}
                             </>
                           )}
-                          {b.state === 'CONFIRMED' && new Date(b.endsAt).getTime() >= Date.now() && (
+                          {b.state === 'CONFIRMED' && !pastConfirmed && (
                             <>
-                              {linkedReview?.state !== 'PENDING' && (
+                              {effectiveMeetState !== 'PENDING' && (
                                 <button
                                   type="button"
                                   className="btn-primary px-3 py-1.5 text-xs"
                                   disabled={busy}
                                   onClick={() => openDrawer(b.id, 'meet')}
                                 >
-                                  {drawer?.bookingId === b.id && drawer.kind === 'meet'
+                                  {isMeetOpen
                                     ? 'Đóng khung gửi Meet'
-                                    : b.joinUrl
-                                      ? 'Cập nhật link Meet'
+                                    : effectiveMeetUrl
+                                      ? 'Đổi link Google Meet'
                                       : 'Gửi link Meet duyệt'}
                                 </button>
                               )}
                               <button
                                 type="button"
-                                className="btn-secondary px-3 py-1.5 text-xs"
+                                className="btn-secondary px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-50"
                                 disabled={busy}
-                                onClick={() => openDrawer(b.id, 'noshow')}
+                                onClick={() => openDrawer(b.id, 'cancel')}
                               >
-                                Ghi nhận vắng mặt
+                                Đề nghị hủy có duyệt
                               </button>
                             </>
                           )}
-                          {['PENDING_GV', 'CONFIRMED'].includes(b.state) &&
-                            new Date(b.endsAt).getTime() >= Date.now() && (
+                          {b.state === 'CONFIRMED' && pastConfirmed && (
                             <button
                               type="button"
-                              className="btn-secondary px-3 py-1.5 text-xs text-rose-700 hover:bg-rose-50"
+                              className="btn-secondary px-3 py-1.5 text-xs"
                               disabled={busy}
-                              onClick={() => openDrawer(b.id, 'cancel')}
+                              onClick={() => openDrawer(b.id, 'noshow')}
                             >
-                              Đề nghị hủy có duyệt
+                              Ghi nhận vắng mặt
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {isMeetOpen && (
-                        <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      {(isConfirmMeetOpen || isMeetOpen) && (
+                        <div className="space-y-2.5 rounded-xl border border-[#76a35e]/40 bg-[#f8fbf5] p-3.5">
                           <ManualMeetField
                             label="Link Google Meet riêng cho buổi tư vấn"
-                            className="input-field py-1.5 text-sm"
+                            className="input-field py-1.5 text-sm bg-white"
                             value={drawerUrl}
                             onChange={setDrawerUrl}
                           />
                           <label className="block space-y-1 text-xs font-semibold text-slate-700">
-                            <span>Ghi chú gửi Học vụ duyệt (tối thiểu 10 ký tự)</span>
+                            <span>Ghi chú gửi Quản lý Đào tạo (tùy chọn)</span>
                             <input
-                              className="input-field py-1.5 text-sm"
+                              className="input-field py-1.5 text-sm bg-white"
                               value={drawerReason}
                               onChange={(e) => setDrawerReason(e.target.value)}
                               maxLength={1000}
-                              placeholder="Ví dụ: Link Google Meet riêng cho buổi tư vấn lộ trình TOEIC"
+                              placeholder="Mặc định: Đề xuất đường dẫn Google Meet riêng cho buổi tư vấn 1:1"
                             />
                           </label>
                           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1212,12 +1366,29 @@ function StaffConsultationsPage() {
                             >
                               Hủy
                             </button>
-                            {actionBtn(
-                              'Gửi link cho Học vụ duyệt',
-                              'LINK_PROPOSE',
-                              { id: b.id, url: drawerUrl, reason: drawerReason.trim() },
-                              'primary',
-                              drawerReason.trim().length < 10 || !drawerUrl.trim(),
+                            {isConfirmMeetOpen ? (
+                              <button
+                                type="button"
+                                className="btn-primary px-3.5 py-1.5 text-xs"
+                                disabled={busy || !drawerUrl.trim()}
+                                onClick={() =>
+                                  void confirmAndProposeMeet(b.id, drawerUrl, drawerReason)
+                                }
+                              >
+                                Xác nhận &amp; Gửi Quản lý Đào tạo duyệt
+                              </button>
+                            ) : (
+                              actionBtn(
+                                'Gửi Quản lý Đào tạo duyệt',
+                                'LINK_PROPOSE',
+                                {
+                                  id: b.id,
+                                  url: drawerUrl.trim(),
+                                  reason: formatProposedMeetReason(drawerReason),
+                                },
+                                'primary',
+                                !drawerUrl.trim(),
+                              )
                             )}
                           </div>
                         </div>

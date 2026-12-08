@@ -132,6 +132,13 @@ describe('W05A real contract UI', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: 'Gửi yêu cầu' }));
     await screen.findByRole('link', { name: 'Xem phiếu và phản hồi' });
+    expect(
+      await screen.findByRole('dialog', { name: /Gửi yêu cầu hỗ trợ hoàn tất!/i }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
+    expect(
+      screen.queryByRole('dialog', { name: /Gửi yêu cầu hỗ trợ hoàn tất!/i }),
+    ).not.toBeInTheDocument();
     expect(api.post.mock.calls[0][1]).toMatchObject({ contactMethod: 'IN_APP' });
     expect(api.post.mock.calls[0][1]).not.toHaveProperty('userId');
   });

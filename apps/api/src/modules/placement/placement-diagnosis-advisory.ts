@@ -645,7 +645,15 @@ function getManifestLookup() {
   const byStem = new Map<string, ManifestQuestionMeta>();
   const byPartOrder = new Map<string, ManifestQuestionMeta>();
   try {
-    const contentDir = path.resolve(__dirname, '../../../content/se-original-v1');
+    const candidateDirs = [
+      path.resolve(__dirname, '../../../content/se-original-v1'),
+      path.resolve(__dirname, '../../../../content/se-original-v1'),
+      path.resolve(process.cwd(), 'apps/api/content/se-original-v1'),
+      path.resolve(process.cwd(), 'content/se-original-v1'),
+    ];
+    const contentDir =
+      candidateDirs.find((dir) => fs.existsSync(path.join(dir, 'SE_LR_200_Manifest.json'))) ??
+      candidateDirs[0];
     const lrPath = path.join(contentDir, 'SE_LR_200_Manifest.json');
     if (fs.existsSync(lrPath)) {
       const lr = JSON.parse(fs.readFileSync(lrPath, 'utf8')) as {

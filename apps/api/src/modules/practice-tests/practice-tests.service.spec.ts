@@ -1,6 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { TestAttemptStatus, ToeicSkill } from '../../generated/prisma/client';
-import { estimateToeicSectionScore, PracticeTestsService } from './practice-tests.service';
+import {
+  estimateToeicSectionScore,
+  PracticeTestsService,
+  resolveListeningGroupAudioMetadata,
+} from './practice-tests.service';
 
 describe('PracticeTestsService', () => {
   const prismaMock = {
@@ -178,5 +182,40 @@ describe('PracticeTestsService', () => {
       test: { id: 't1', title: 'Test 1', questionGroups: [] },
     });
     await expect(service.getAttemptResult('learner-1', 'att-1')).rejects.toThrow(ConflictException);
+  });
+
+  it('separates Part 1-4 Directions audio segments and trims combined question tracks', () => {
+    // Test 1 Question 1 (123.56s combined track): Directions [0 -> 99.5s], Question 1 [99.5s -> end]
+    const t1p1 = resolveListeningGroupAudioMetadata('test-1/audio/g001_q001-001.mp3', 1, true);
+    expect(t1p1.audioStartSec).toBe(99.5);
+    expect(t1p1.audioEndSec).toBeNull();
+    expect(t1p1.partDirections).toMatchObject({
+      part: 1,
+      audioUrl: '/api/v2/practice-tests/media/test-1/audio/g001_q001-001.mp3',
+      audioStartSec: 0,
+      audioEndSec: 99.5,
+    });
+
+    // Test 1 Question 6 (trailing Part 2 Directions): Question 6 stops at 27.5s, no directions before Q6
+    const t1q6 = resolveListeningGroupAudioMetadata('test-1/audio/g006_q006-006.mp3', 1, false);
+    expect(t1q6.audioStartSec).toBeNull();
+    expect(t1q6.audioEndSec).toBe(27.5);
+    expect(t1q6.partDirections).toBeNull();
+
+    // Test 2 Question 1 (clean 24.95s track): gets standardized ETS Part 1 Directions before Q1
+    const t2p1 = resolveListeningGroupAudioMetadata('test-2/audio/g001_q001-001.mp3', 1, true);
+    expect(t2p1.audioStartSec).toBeNull();
+    expect(t2p1.audioEndSec).toBeNull();
+    expect(t2p1.partDirections?.part).toBe(1);
+
+    // Test 5 Part 3 first group (g032): uses Test 5 embedded Part 3 Directions [0 -> 30.2s] and trims question to 30.2s
+    const t5p3 = resolveListeningGroupAudioMetadata('test-5/audio/g032_q032-034.m4a', 3, true);
+    expect(t5p3.audioStartSec).toBe(30.2);
+    expect(t5p3.partDirections).toMatchObject({
+      part: 3,
+      audioUrl: '/api/v2/practice-tests/media/test-5/audio/g032_q032-034.m4a',
+      audioStartSec: 0,
+      audioEndSec: 30.2,
+    });
   });
 });

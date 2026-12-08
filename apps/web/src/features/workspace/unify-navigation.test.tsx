@@ -536,7 +536,13 @@ describe('Unified post-login overview & IUH navigation across all 6 actors', () 
       'href',
       '/knowledge/workspace',
     );
+    expect(studentNav.getByRole('link', { name: /Phiếu hỗ trợ học viên/i })).toHaveAttribute(
+      'href',
+      '/workspace/support#referrals',
+    );
     expect(studentNav.queryByRole('link', { name: /Chương trình & Lớp/i })).not.toBeInTheDocument();
     expect(studentNav.queryByRole('link', { name: /TKB & Phòng học/i })).not.toBeInTheDocument();
+    expect(studentNav.queryByRole('link', { name: /Phê duyệt/i })).not.toBeInTheDocument();
+    expect(studentNav.queryByRole('link', { name: /Lịch trung tâm/i })).not.toBeInTheDocument();
   });
 });

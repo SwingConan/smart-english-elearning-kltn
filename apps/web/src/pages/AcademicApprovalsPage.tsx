@@ -89,7 +89,7 @@ export function AcademicApprovalsPage() {
       setTick((x) => x + 1);
     } catch {
       setError(
-        'Không duyệt được: bạn không có quyền phù hợp, không thể tự duyệt đề xuất của mình, hoặc dữ liệu đã thay đổi. Vui lòng thử lại.',
+        'Không duyệt được. Hãy kiểm tra quyền duyệt, điều kiện hồ sơ và tải lại dữ liệu trước khi thử lại.',
       );
     } finally {
       setBusy(false);

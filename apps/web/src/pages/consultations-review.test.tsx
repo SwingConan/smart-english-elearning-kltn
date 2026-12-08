@@ -78,18 +78,22 @@ describe('CF01 link review projection UI', () => {
       </MemoryRouter>,
     );
   }
-  it('shows the independent decision reason to the permitted author', async () => {
+  it('shows the instructor Meet proposal note alongside the independent decision reason', async () => {
     screenFor({
       id: 'l1',
       bookingId: 'b1',
       state: 'REJECTED',
       url: 'https://meet.google.com/abc-defg-hij',
+      reason: 'Phòng Meet riêng tư vấn lộ trình TOEIC 650+ buổi sáng',
       linkClear: true,
       canReview: false,
       reviewReason: 'Cần kiểm tra nguồn link riêng.',
     });
     expect(
       await screen.findByText('Lý do quyết định: Cần kiểm tra nguồn link riêng.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Phòng Meet riêng tư vấn lộ trình TOEIC 650+ buổi sáng'),
     ).toBeInTheDocument();
   });
   it('shows a blocked status and no review action for a quarantined class collision', async () => {

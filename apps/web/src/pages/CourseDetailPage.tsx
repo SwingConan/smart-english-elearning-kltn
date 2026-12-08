@@ -157,10 +157,7 @@ export function CourseDetailPage() {
                     {module.lessons.map((lesson) => (
                       <li className="flex items-start gap-2 text-sm text-slate-700" key={lesson.id}>
                         <ChevronRight className="mt-0.5 shrink-0 text-indigo-600" size={16} />
-                        <span>
-                          {lesson.title}{' '}
-                          <span className="text-slate-400">· {lesson.resourceCount} tài liệu</span>
-                        </span>
+                        <span>{lesson.title}</span>
                       </li>
                     ))}
                   </ul>
@@ -204,7 +201,7 @@ export function CourseDetailPage() {
                     'Trạng thái',
                     '',
                   ].map((heading) => (
-                    <th className="px-4 py-3 font-semibold" key={heading}>
+                    <th className="whitespace-nowrap px-4 py-3.5 font-semibold" key={heading}>
                       {heading}
                     </th>
                   ))}
@@ -226,37 +223,50 @@ export function CourseDetailPage() {
 function OfferingRow({ offering }: { offering: PublicClassOffering }) {
   const registration = registrationDisplay(offering.registrationState);
   return (
-    <tr>
-      <td className="px-4 py-4 font-semibold">{offering.code}</td>
-      <td className="px-4 py-4">{offering.instructor?.fullName ?? 'Đang cập nhật'}</td>
-      <td className="px-4 py-4">
-        <span className="inline-flex items-center gap-1">
-          <CalendarDays size={15} />
-          {formatSchedule(offering)}
+    <tr className="transition-colors hover:bg-slate-50/70">
+      <td className="whitespace-nowrap px-4 py-4 align-middle font-semibold text-slate-900">
+        {offering.code}
+      </td>
+      <td className="min-w-[160px] px-4 py-4 align-middle text-slate-700">
+        {offering.instructor?.fullName ?? 'Đang cập nhật'}
+      </td>
+      <td className="min-w-[240px] px-4 py-4 align-middle text-slate-700">
+        <span className="inline-flex items-start gap-1.5">
+          <CalendarDays className="mt-0.5 shrink-0 text-slate-500" size={15} />
+          <span>{formatSchedule(offering)}</span>
         </span>
       </td>
-      <td className="px-4 py-4">{modalityLabel(offering.modality)}</td>
-      <td className="px-4 py-4">{formatDate(offering.classStart)}</td>
-      <td className="px-4 py-4">{formatDate(offering.classEnd)}</td>
-      <td className="px-4 py-4">
+      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-700">
+        {modalityLabel(offering.modality)}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-700">
+        {formatDate(offering.classStart)}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-700">
+        {formatDate(offering.classEnd)}
+      </td>
+      <td className="whitespace-nowrap px-4 py-4 align-middle font-medium text-slate-900">
         {offering.pricingType === 'FREE'
           ? 'Miễn phí'
           : offering.tuitionFeeVnd
             ? money.format(offering.tuitionFeeVnd)
             : 'Đang cập nhật'}
       </td>
-      <td className="px-4 py-4">
+      <td className="whitespace-nowrap px-4 py-4 align-middle text-slate-700">
         {offering.registeredCount}/{offering.maxStudents ?? '∞'}
       </td>
-      <td className="px-4 py-4">
+      <td className="whitespace-nowrap px-4 py-4 align-middle">
         <span
-          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${registration.className}`}
+          className={`inline-flex items-center justify-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold leading-none ${registration.className}`}
         >
           {registration.label}
         </span>
       </td>
-      <td className="px-4 py-4">
-        <Link className="font-semibold text-indigo-700" to={`/classes/${offering.id}`}>
+      <td className="whitespace-nowrap px-4 py-4 text-right align-middle">
+        <Link
+          className="inline-flex items-center whitespace-nowrap font-semibold text-indigo-700 hover:text-indigo-900"
+          to={`/classes/${offering.id}`}
+        >
           Xem chi tiết
         </Link>
       </td>

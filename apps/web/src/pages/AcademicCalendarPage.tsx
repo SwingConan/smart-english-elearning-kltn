@@ -483,7 +483,7 @@ function CalendarResults() {
             >
               <option value="ALL">Tất cả trạng thái</option>
               <option value="PUBLISHED">Đã duyệt</option>
-              <option value="PENDING_APPROVAL">Chờ học vụ độc lập duyệt</option>
+              <option value="PENDING_APPROVAL">{academicState('PENDING_APPROVAL')}</option>
               <option value="DRAFT">Nháp</option>
               <option value="CANCELLED">Đã hủy</option>
             </select>

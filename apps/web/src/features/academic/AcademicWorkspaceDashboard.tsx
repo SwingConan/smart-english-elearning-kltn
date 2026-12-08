@@ -210,7 +210,6 @@ export function AcademicWorkspaceDashboard() {
     const text = `${classCodeLabel(c.code)} ${c.name} ${c.course.title} ${c.instructor?.fullName ?? ''}`.toLowerCase();
     return text.includes(q);
   });
-  const totalPlanningApprovals = queues.versions + queues.assignments + queues.sessions;
   const totalSessionReviews =
     queues.meetReviews + queues.exceptionReviews + queues.attendanceReviews;
   const pageSize = 10;
@@ -220,12 +219,21 @@ export function AcademicWorkspaceDashboard() {
 
   const trainingUcCards = [
     {
+      uc: 'Chương trình',
+      title: 'Chương trình, Học phí & Lớp học',
+      to: '/academic',
+      icon: GraduationCap,
+      description: 'Tạo chương trình, cấu hình khung học phần, thiết lập học phí trực tiếp, mở lớp và sinh bản đồ buổi học.',
+      statusText: `${programCount} chương trình · ${visibleClasses.length} lớp`,
+      cta: 'Mở chương trình & lớp',
+    },
+    {
       uc: 'Lập TKB',
       title: 'Lập & Quản lý thời khóa biểu',
       to: '/academic/planning?tab=schedule',
       icon: Calendar,
       description: 'Tạo buổi học từ mẫu tuần, chỉnh giờ, dời lịch và theo dõi lịch tổng hợp toàn trung tâm.',
-      statusText: `${queues.sessions} buổi chờ duyệt`,
+      statusText: 'Điều phối lịch dạy trực tiếp',
       cta: 'Mở lập TKB',
     },
     {
@@ -238,15 +246,6 @@ export function AcademicWorkspaceDashboard() {
       cta: 'Mở phòng học',
     },
     {
-      uc: 'Phân công GV',
-      title: 'Phân công & Điều chỉnh giảng viên',
-      to: '/academic/planning?tab=assignments',
-      icon: GraduationCap,
-      description: 'Lập và phê duyệt phân công giảng viên phụ trách lớp theo giai đoạn và lịch giảng.',
-      statusText: `${queues.assignments} phân công chờ duyệt`,
-      cta: 'Mở phân công GV',
-    },
-    {
       uc: 'Thanh tra',
       title: 'Điều phối ca thanh tra giảng dạy',
       to: '/workspace/inspection',
@@ -257,20 +256,20 @@ export function AcademicWorkspaceDashboard() {
     },
     {
       uc: 'Đổi lịch / Bù',
-      title: 'Duyệt điều chỉnh lịch, nghỉ dạy & dạy bù',
+      title: 'Duyệt nghỉ dạy & dạy bù (Giảng viên)',
       to: '/academic/session-engagement',
       icon: CheckSquare,
-      description: 'Rà soát đề nghị nghỉ dạy, đổi lịch, dạy bù từ giảng viên và phê duyệt theo thẩm quyền.',
-      statusText: `${queues.exceptionReviews} đề nghị lịch chờ rà soát`,
-      cta: 'Mở hàng đợi lịch',
+      description: 'Rà soát đề nghị nghỉ dạy, đổi lịch, dạy bù do giảng viên gửi lên và phê duyệt theo thẩm quyền.',
+      statusText: `${queues.exceptionReviews} đề nghị lịch chờ duyệt`,
+      cta: 'Mở phê duyệt lịch GV',
     },
     {
       uc: 'Google Meet',
-      title: 'Duyệt link Google Meet',
+      title: 'Duyệt link Google Meet (Giảng viên)',
       to: '/academic/session-engagement',
       icon: Video,
-      description: 'Kiểm tra và xử lý đề nghị link Google Meet cho các buổi học trực tuyến của lớp.',
-      statusText: `${queues.meetReviews} link Meet chờ rà soát`,
+      description: 'Kiểm tra và phê duyệt đề nghị link Google Meet cho các buổi học trực tuyến từ giảng viên.',
+      statusText: `${queues.meetReviews} link Meet chờ duyệt`,
       cta: 'Duyệt link Meet',
     },
   ];
@@ -504,32 +503,39 @@ export function AcademicWorkspaceDashboard() {
                   <Award size={15} aria-hidden="true" />
                   Chứng chỉ ({queues.certificatesEligible})
                 </Link>
+                <Link
+                  to="/knowledge/workspace"
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition hover:border-[#e66f2b] hover:text-[#e66f2b] sm:text-sm"
+                >
+                  <Library size={15} aria-hidden="true" />
+                  Thư viện TOEIC
+                </Link>
               </>
             ) : (
               <>
                 <Link
-                  to="/academic/planning"
+                  to="/academic"
                   className="inline-flex items-center gap-1.5 rounded border border-[#76a35e] bg-[#76a35e] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#5e8a47] sm:text-sm"
                 >
-                  <Building2 size={15} aria-hidden="true" />
-                  Lập TKB &amp; Phòng học
+                  <GraduationCap size={15} aria-hidden="true" />
+                  Chương trình &amp; Lớp
                 </Link>
                 <Link
-                  to="/academic/approvals"
+                  to="/academic/session-engagement"
                   className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition hover:border-[#76a35e] hover:text-[#2f5d1e] sm:text-sm"
                 >
                   <CheckSquare size={15} aria-hidden="true" />
-                  Hàng đợi phê duyệt ({totalPlanningApprovals})
+                  Duyệt đề xuất GV ({totalSessionReviews})
+                </Link>
+                <Link
+                  to="/calendar"
+                  className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition hover:border-[#e66f2b] hover:text-[#e66f2b] sm:text-sm"
+                >
+                  <Calendar size={15} aria-hidden="true" />
+                  Lịch trung tâm
                 </Link>
               </>
             )}
-            <Link
-              to="/calendar"
-              className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition hover:border-[#e66f2b] hover:text-[#e66f2b] sm:text-sm"
-            >
-              <Calendar size={15} aria-hidden="true" />
-              Lịch trung tâm
-            </Link>
           </div>
         </div>
       </section>
@@ -562,15 +568,15 @@ export function AcademicWorkspaceDashboard() {
           {track !== 'STUDENT_AFFAIRS' && (
             <>
               <Link
-                to="/academic/approvals"
+                to="/academic"
                 className="rounded-lg border border-slate-200 bg-white p-4 transition hover:border-[#76a35e] hover:shadow-xs"
               >
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Duyệt TKB &amp; Phân công GV
+                  Chương trình &amp; Lớp đào tạo
                 </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">{totalPlanningApprovals}</p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">{visibleClasses.length}</p>
                 <p className="mt-1 text-xs text-slate-600">
-                  {queues.versions} chương trình · {queues.assignments} phân công · {queues.sessions} buổi học
+                  {programCount} chương trình · quản lý học phí &amp; mở lớp trực tiếp
                 </p>
               </Link>
 
@@ -579,7 +585,7 @@ export function AcademicWorkspaceDashboard() {
                 className="rounded-lg border border-slate-200 bg-white p-4 transition hover:border-[#76a35e] hover:shadow-xs"
               >
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Meet &amp; Đổi lịch / Nghỉ dạy
+                  Đề xuất từ Giảng viên chờ duyệt
                 </p>
                 <p className="mt-1 text-2xl font-bold text-slate-900">{totalSessionReviews}</p>
                 <p className="mt-1 text-xs text-slate-600">
@@ -778,12 +784,18 @@ export function AcademicWorkspaceDashboard() {
                     {pagedClasses.map((c) => (
                       <tr key={c.id} className="hover:bg-slate-50/70">
                         <td className="px-4 py-2.5">
-                          <Link
-                            to={`/academic/classes/${c.id}`}
-                            className="font-semibold text-slate-900 hover:text-[#e66f2b] hover:underline"
-                          >
-                            {classCodeLabel(c.code)}
-                          </Link>
+                          {track === 'STUDENT_AFFAIRS' ? (
+                            <span className="font-semibold text-slate-900">
+                              {classCodeLabel(c.code)}
+                            </span>
+                          ) : (
+                            <Link
+                              to={`/academic/classes/${c.id}`}
+                              className="font-semibold text-slate-900 hover:text-[#e66f2b] hover:underline"
+                            >
+                              {classCodeLabel(c.code)}
+                            </Link>
+                          )}
                           <p className="text-xs text-slate-500">
                             {classLabel(c.name, c.code, c.course.title)} · {c.course.title}
                           </p>
@@ -800,14 +812,21 @@ export function AcademicWorkspaceDashboard() {
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-4 py-2.5 text-right text-xs">
-                          <Link
-                            to={`/academic/classes/${c.id}`}
-                            className="font-semibold text-[#2f5d1e] hover:underline"
-                          >
-                            Chi tiết
-                          </Link>
-                          {track !== 'STUDENT_AFFAIRS' && (
+                          {track === 'STUDENT_AFFAIRS' ? (
+                            <Link
+                              to="/workspace/certificates"
+                              className="font-semibold text-[#2f5d1e] hover:underline"
+                            >
+                              Xét chứng chỉ →
+                            </Link>
+                          ) : (
                             <>
+                              <Link
+                                to={`/academic/classes/${c.id}`}
+                                className="font-semibold text-[#2f5d1e] hover:underline"
+                              >
+                                Chi tiết
+                              </Link>
                               <span className="mx-1.5 text-slate-300">|</span>
                               <Link
                                 to={`/academic/planning?tab=schedule&classId=${encodeURIComponent(c.id)}`}

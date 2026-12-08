@@ -23,33 +23,9 @@ import {
   schoolDate,
   schoolInput,
   type Version,
+  type VersionContext,
+  type VersionHistory,
 } from '@/features/academic/planning-api';
-
-type ApprovedClass = {
-  id: string;
-  code: string;
-  name: string;
-  status: string;
-  modality: string;
-  maxStudents: number | null;
-  pricingType: string;
-  tuitionFeeVnd: number | null;
-  versionId: string;
-  approvedTuitionFeeVnd: number | null;
-  activeRightCount: number;
-};
-
-type VersionContext = {
-  course: {
-    id: string;
-    title: string;
-    slug: string;
-    level: string;
-    skillScope: string;
-    isPublished: boolean;
-  };
-  approvedClasses: ApprovedClass[];
-};
 
 const VERSION_BADGE_STYLE: Record<string, string> = {
   PUBLISHED: 'badge-published',
@@ -58,6 +34,47 @@ const VERSION_BADGE_STYLE: Record<string, string> = {
   REJECTED: 'badge-rejected',
   SUPERSEDED: 'badge-info',
 };
+
+const SKILL_SCOPE_LABEL: Record<string, string> = {
+  LR: 'Nghe & Đọc',
+  FOUR_SKILLS: '4 kỹ năng',
+  LISTENING: 'Kỹ năng Nghe',
+  READING: 'Kỹ năng Đọc',
+  SPEAKING: 'Kỹ năng Nói',
+  WRITING: 'Kỹ năng Viết',
+};
+
+const OFFER_STATUS_LABEL: Record<string, string> = {
+  DRAFT: 'Nháp (DRAFT)',
+  OPEN: 'Đang mở tuyển sinh (OPEN)',
+  CLOSED: 'Đã đóng tuyển sinh (CLOSED)',
+  COMPLETED: 'Đã kết thúc (COMPLETED)',
+  CANCELLED: 'Đã hủy (CANCELLED)',
+};
+
+const OFFER_STATUS_BADGE: Record<string, string> = {
+  DRAFT: 'badge-draft',
+  OPEN: 'badge-published',
+  CLOSED: 'badge-info',
+  COMPLETED: 'badge-info',
+  CANCELLED: 'badge-rejected',
+};
+
+const HISTORY_KIND_LABEL: Record<string, string> = {
+  DRAFT_SAVED: 'Lưu phiên bản nháp',
+  SUBMITTED: 'Gửi phê duyệt',
+  PRICE_CONFIRMED: 'Xác nhận học phí chuẩn',
+  PUBLISHED: 'Phê duyệt công bố',
+  RETURNED: 'Rút về nháp',
+  REJECTED: 'Từ chối phê duyệt',
+};
+
+function toSchoolIso(localValue: string): string {
+  const trimmed = localValue.trim();
+  if (!trimmed) return '';
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(trimmed)) return trimmed;
+  return (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed) ? `${trimmed}:00` : trimmed) + '+07:00';
+}
 
 export function AcademicVersionsPage() {
   const { id } = useParams();
@@ -68,7 +85,7 @@ function Versions({ courseId }: { courseId: string }) {
   const { user } = useAuth();
   const [rows, setRows] = useState<Version[]>([]),
     [context, setContext] = useState<VersionContext>(),
-    [detail, setDetail] = useState<Version>(),
+    [historyView, setHistoryView] = useState<{ version: Version; data: VersionHistory }>(),
     [edit, setEdit] = useState<Version>(),
     [pendingSubmit, setPendingSubmit] = useState<Version>(),
     [error, setError] = useState(''),
@@ -113,7 +130,9 @@ function Versions({ courseId }: { courseId: string }) {
           } else {
             setContext(undefined);
           }
-          const published = r.find((v) => v.state === 'PUBLISHED');
+          const published = r.find(
+            (v) => v.state === 'PUBLISHED' && v.standardTuitionFeeVnd !== null,
+          );
           if (published)
             setClassForm((f) => ({
               ...f,
@@ -134,15 +153,21 @@ function Versions({ courseId }: { courseId: string }) {
     };
   }, [courseId, tick]);
 
-  async function run(work: () => Promise<void>) {
+  async function run(
+    work: () => Promise<void>,
+    fallbackError: string,
+    reloadAfterSuccess = true,
+  ) {
     setBusy(true);
     setError('');
     setMessage('');
     try {
       await work();
-      setTick((x) => x + 1);
+      if (reloadAfterSuccess) {
+        setTick((x) => x + 1);
+      }
     } catch {
-      setError('Không thể lưu phiên bản. Vui lòng kiểm tra lại quyền truy cập và mức học phí chuẩn.');
+      setError(fallbackError);
     } finally {
       setBusy(false);
     }
@@ -150,28 +175,59 @@ function Versions({ courseId }: { courseId: string }) {
 
   const save = (e: FormEvent) => {
     e.preventDefault();
-    void run(async () => {
-      await planningApi.write(
-        edit ? 'versions/' + edit.id : 'programs/' + courseId + '/versions',
-        {
-          title: form.title,
-          description: form.description,
-          standardPricingType: form.standardPricingType || undefined,
-          standardTuitionFeeVnd:
-            form.standardPricingType === 'FREE'
-              ? 0
-              : form.standardPricingType === 'PAID'
-                ? Number(form.standardTuitionFeeVnd)
-                : undefined,
-          effectiveFrom: form.effectiveFrom + ':00+07:00',
-          reason: form.reason,
-          ...(edit ? { expectedLockVersion: edit.lockVersion } : {}),
-        },
-        edit ? 'PATCH' : 'POST',
+    const level = edit ? edit.level : context?.course.level;
+    const skillScope = edit ? edit.skillScope : context?.course.skillScope;
+    if (!level || !skillScope) {
+      setMessage('');
+      setError(
+        'Không thể lưu phiên bản nháp: chưa xác định được trình độ và phạm vi kỹ năng từ chương trình. Vui lòng tải lại trang.',
       );
-      setEdit(undefined);
-      setMessage('Đã lưu phiên bản nháp thành công.');
-    });
+      return;
+    }
+    const editingVersion = edit;
+    void run(
+      async () => {
+        await planningApi.write(
+          editingVersion
+            ? 'programs/' + courseId + '/versions/' + editingVersion.id
+            : 'programs/' + courseId + '/versions',
+          {
+            title: form.title,
+            description: form.description,
+            level,
+            skillScope,
+            standardPricingType: form.standardPricingType || undefined,
+            standardTuitionFeeVnd:
+              form.standardPricingType === 'FREE'
+                ? 0
+                : form.standardPricingType === 'PAID'
+                  ? Number(form.standardTuitionFeeVnd)
+                  : undefined,
+            effectiveFrom: toSchoolIso(form.effectiveFrom),
+            reason: form.reason,
+            ...(editingVersion ? { expectedLockVersion: editingVersion.lockVersion } : {}),
+          },
+          editingVersion ? 'PATCH' : 'POST',
+        );
+        setEdit(undefined);
+        setForm({
+          title: '',
+          description: '',
+          standardPricingType: '',
+          standardTuitionFeeVnd: '',
+          effectiveFrom: schoolInput(new Date(Date.now() + 86400000).toISOString()),
+          reason: '',
+        });
+        setMessage(
+          editingVersion
+            ? `Đã cập nhật phiên bản nháp v${editingVersion.number} thành công.`
+            : 'Đã lưu phiên bản nháp thành công.',
+        );
+      },
+      editingVersion
+        ? 'Không thể cập nhật phiên bản nháp. Vui lòng kiểm tra lại quyền truy cập, khóa phiên bản và mức học phí chuẩn.'
+        : 'Không thể lưu phiên bản nháp. Vui lòng kiểm tra lại quyền truy cập và mức học phí chuẩn.',
+    );
   };
 
   const publishedVersions = rows.filter(
@@ -182,30 +238,41 @@ function Versions({ courseId }: { courseId: string }) {
   const createApprovedClass = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedPublished) return;
-    void run(async () => {
-      const created = await planningApi.write<{ code: string }>(
-        'versions/' + selectedPublished.id + '/classes',
-        {
-          code: classForm.code,
-          name: classForm.name,
-          modality: classForm.modality,
-          maxStudents: Number(classForm.maxStudents),
-          enrollmentStart: classForm.enrollmentStart
-            ? classForm.enrollmentStart + ':00+07:00'
-            : undefined,
-          enrollmentEnd: classForm.enrollmentEnd
-            ? classForm.enrollmentEnd + ':00+07:00'
-            : undefined,
-          classStart: classForm.classStart ? classForm.classStart + ':00+07:00' : undefined,
-          classEnd: classForm.classEnd ? classForm.classEnd + ':00+07:00' : undefined,
-          reason: classForm.reason,
-        },
+    if (
+      !classForm.enrollmentStart.trim() ||
+      !classForm.enrollmentEnd.trim() ||
+      !classForm.classStart.trim() ||
+      !classForm.classEnd.trim()
+    ) {
+      setMessage('');
+      setError(
+        'Không thể tạo lớp từ phiên bản đã duyệt: vui lòng nhập đủ bốn mốc mở tuyển sinh, đóng tuyển sinh, khai giảng và kết thúc.',
       );
-      setClassForm((f) => ({ ...f, code: '', reason: '' }));
-      setMessage(
-        `Đã tạo lớp ${created.code} theo phiên bản v${selectedPublished.number} thành công.`,
-      );
-    });
+      return;
+    }
+    void run(
+      async () => {
+        const created = await planningApi.write<{ code: string }>(
+          'versions/' + selectedPublished.id + '/offers',
+          {
+            code: classForm.code,
+            name: classForm.name,
+            modality: classForm.modality,
+            maxStudents: Number(classForm.maxStudents),
+            enrollmentStart: toSchoolIso(classForm.enrollmentStart),
+            enrollmentEnd: toSchoolIso(classForm.enrollmentEnd),
+            classStart: toSchoolIso(classForm.classStart),
+            classEnd: toSchoolIso(classForm.classEnd),
+            reason: classForm.reason,
+          },
+        );
+        setClassForm((f) => ({ ...f, code: '', reason: '' }));
+        setMessage(
+          `Đã tạo lớp ${created.code} theo phiên bản v${selectedPublished.number} thành công.`,
+        );
+      },
+      'Không thể tạo lớp từ phiên bản đã duyệt. Vui lòng kiểm tra lại mã lớp, bốn mốc thời gian tuyển sinh/khai giảng, thời điểm hiệu lực và quyền truy cập.',
+    );
   };
 
   return (
@@ -284,16 +351,7 @@ function Versions({ courseId }: { courseId: string }) {
                   Trình độ: {context.course.level}
                 </span>
                 <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                  Kỹ năng:{' '}
-                  {({
-                    LR: 'Nghe & Đọc',
-                    FOUR_SKILLS: '4 kỹ năng',
-                    LISTENING: 'Kỹ năng Nghe',
-                    READING: 'Kỹ năng Đọc',
-                    SPEAKING: 'Kỹ năng Nói',
-                    WRITING: 'Kỹ năng Viết',
-                  } as Record<string, string>)[context.course.skillScope] ??
-                    context.course.skillScope}
+                  Kỹ năng: {SKILL_SCOPE_LABEL[context.course.skillScope] ?? context.course.skillScope}
                 </span>
                 <span
                   className={
@@ -404,10 +462,18 @@ function Versions({ courseId }: { courseId: string }) {
                       <button
                         type="button"
                         className={control + ' inline-flex items-center gap-1.5 text-xs font-semibold'}
+                        disabled={busy}
                         onClick={() =>
-                          void run(async () => {
-                            setDetail(await planningApi.get<Version>('versions/' + v.id));
-                          })
+                          void run(
+                            async () => {
+                              const data = await planningApi.get<VersionHistory>(
+                                'versions/' + v.id + '/history',
+                              );
+                              setHistoryView({ version: v, data });
+                            },
+                            'Không thể tải lịch sử phiên bản. Vui lòng kiểm tra lại quyền truy cập và thử lại.',
+                            false,
+                          )
                         }
                       >
                         <History size={14} aria-hidden="true" />
@@ -453,13 +519,16 @@ function Versions({ courseId }: { courseId: string }) {
                             className={control + ' text-xs font-semibold'}
                             disabled={busy}
                             onClick={() =>
-                              void run(async () => {
-                                await planningApi.write('versions/' + v.id + '/return-to-draft', {
-                                  expectedLockVersion: v.lockVersion,
-                                  reason: form.reason || v.reason,
-                                });
-                                setMessage('Đã rút phiên bản về trạng thái nháp để chỉnh sửa.');
-                              })
+                              void run(
+                                async () => {
+                                  await planningApi.write('versions/' + v.id + '/return-to-draft', {
+                                    expectedLockVersion: v.lockVersion,
+                                    reason: form.reason || v.reason,
+                                  });
+                                  setMessage('Đã rút phiên bản về trạng thái nháp để chỉnh sửa.');
+                                },
+                                'Không thể rút phiên bản về nháp. Vui lòng tải lại trang và thử lại.',
+                              )
                             }
                           >
                             Rút về nháp để sửa
@@ -473,31 +542,55 @@ function Versions({ courseId }: { courseId: string }) {
             </ul>
           )}
 
-          {detail && (
-            <div className="workspace-card border-indigo-200 bg-indigo-50/40 space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-indigo-950">
-                  Lịch sử cập nhật phiên bản v{detail.number}
-                </h3>
+          {historyView && (
+            <div className="workspace-card border-indigo-200 bg-indigo-50/40 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-indigo-950">
+                    Lịch sử cập nhật phiên bản v{historyView.version.number}
+                  </h3>
+                  <span
+                    className={
+                      historyView.data.availability === 'AVAILABLE'
+                        ? 'badge-published'
+                        : 'badge-draft'
+                    }
+                  >
+                    {historyView.data.availability === 'AVAILABLE'
+                      ? 'Sổ nhật ký khả dụng'
+                      : 'Chưa khả dụng'}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setDetail(undefined)}
+                  onClick={() => setHistoryView(undefined)}
                   className="text-xs font-semibold text-slate-500 hover:text-slate-800"
                 >
                   Đóng
                 </button>
               </div>
-              <ol className="list-inside list-decimal space-y-1.5 text-sm text-slate-700">
-                {(
-                  (detail as Version & {
-                    history?: { id: string; nextState: string; reason: string }[];
-                  }).history ?? []
-                ).map((h) => (
-                  <li key={h.id}>
-                    <span className="font-semibold">{h.nextState}</span> · {h.reason}
-                  </li>
-                ))}
-              </ol>
+              {historyView.data.availability === 'UNAVAILABLE' ? (
+                <p className="text-sm text-slate-700">
+                  Lịch sử chi tiết của phiên bản hiện chưa khả dụng trên môi trường hiện tại.
+                </p>
+              ) : historyView.data.events.length === 0 ? (
+                <p className="text-sm text-slate-700">
+                  Chưa có sự kiện lịch sử nào được ghi nhận cho phiên bản này.
+                </p>
+              ) : (
+                <ol className="list-inside list-decimal space-y-2 text-sm text-slate-700">
+                  {historyView.data.events.map((h) => (
+                    <li key={h.id}>
+                      <span className="font-semibold text-indigo-950">
+                        {HISTORY_KIND_LABEL[h.kind] ?? h.kind}
+                      </span>{' '}
+                      · <span className="text-xs text-slate-500">{schoolDate(h.created_at)}</span> ·{' '}
+                      {h.reason}
+                      {h.po_reference ? ` · Đối chiếu học phí: ${h.po_reference}` : ''}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           )}
         </section>
@@ -512,6 +605,17 @@ function Versions({ courseId }: { courseId: string }) {
                 <h2 className="mt-1.5 text-lg font-bold text-slate-950">
                   {edit ? 'Sửa phiên bản nháp v' + edit.number : 'Đề xuất phiên bản mới'}
                 </h2>
+                {(edit || context?.course) && (
+                  <p className="mt-1 text-xs text-slate-600">
+                    Chuẩn trình độ &amp; kỹ năng áp dụng:{' '}
+                    <strong>{edit ? edit.level : context?.course.level}</strong> ·{' '}
+                    <strong>
+                      {SKILL_SCOPE_LABEL[
+                        (edit ? edit.skillScope : context?.course.skillScope) ?? ''
+                      ] ?? (edit ? edit.skillScope : context?.course.skillScope)}
+                    </strong>
+                  </p>
+                )}
               </div>
               {edit && (
                 <button
@@ -706,6 +810,7 @@ function Versions({ courseId }: { courseId: string }) {
                   <input
                     type="datetime-local"
                     className={control + ' block w-full'}
+                    required
                     value={classForm.enrollmentStart}
                     onChange={(e) =>
                       setClassForm((f) => ({ ...f, enrollmentStart: e.target.value }))
@@ -718,6 +823,7 @@ function Versions({ courseId }: { courseId: string }) {
                   <input
                     type="datetime-local"
                     className={control + ' block w-full'}
+                    required
                     value={classForm.enrollmentEnd}
                     onChange={(e) => setClassForm((f) => ({ ...f, enrollmentEnd: e.target.value }))}
                   />
@@ -728,6 +834,7 @@ function Versions({ courseId }: { courseId: string }) {
                   <input
                     type="datetime-local"
                     className={control + ' block w-full'}
+                    required
                     value={classForm.classStart}
                     onChange={(e) => setClassForm((f) => ({ ...f, classStart: e.target.value }))}
                   />
@@ -738,6 +845,7 @@ function Versions({ courseId }: { courseId: string }) {
                   <input
                     type="datetime-local"
                     className={control + ' block w-full'}
+                    required
                     value={classForm.classEnd}
                     onChange={(e) => setClassForm((f) => ({ ...f, classEnd: e.target.value }))}
                   />
@@ -770,57 +878,78 @@ function Versions({ courseId }: { courseId: string }) {
           )}
 
           {/* Card 3: Approved Classes Bound to Version */}
-          {!!context?.approvedClasses?.length && (
+          {!!context?.offers?.length && (
             <section className="workspace-card space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h2 className="text-lg font-bold text-slate-950">
                   Các lớp áp dụng phiên bản này
                 </h2>
-                <span className="badge-published">{context.approvedClasses.length} lớp</span>
+                <span className="badge-published">{context.offers.length} lớp</span>
               </div>
               <ul className="space-y-3">
-                {context.approvedClasses.map((c) => (
-                  <li key={c.id} className="workspace-subcard space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-slate-900">
-                        {isTechnicalQaRecord(c.code + ' ' + c.name)
-                          ? 'Lớp QA đã duyệt · Đang tuyển sinh'
-                          : `${c.code} · ${c.name}`}
-                      </p>
-                      <span className="badge-info">{c.modality}</span>
-                    </div>
-                    <p className="text-sm text-slate-700">
-                      Học phí cố định:{' '}
-                      <strong className="text-indigo-950">
-                        {new Intl.NumberFormat('vi-VN').format(c.approvedTuitionFeeVnd ?? 0)} VND
-                      </strong>{' '}
-                      · quyền học ACTIVE: <strong>{c.activeRightCount}</strong>
-                    </p>
-                    <div className="flex flex-wrap gap-3 pt-1 text-sm font-semibold">
-                      <Link
-                        className="inline-flex items-center gap-1 text-indigo-700 hover:underline"
-                        to={'/classes/' + c.id}
-                      >
-                        <ClipboardCheck size={14} aria-hidden="true" />
-                        Mở lớp đã duyệt
-                      </Link>
-                      <Link
-                        className="inline-flex items-center gap-1 text-slate-700 hover:text-indigo-700 hover:underline"
-                        to={'/academic/classes/' + c.id}
-                      >
-                        Quản lý lớp học vụ
-                      </Link>
-                    </div>
-                    {isTechnicalQaRecord(c.code + ' ' + c.name) && (
-                      <details className="audit-disclosure">
-                        <summary>Thông tin lớp gốc</summary>
-                        <p className="mt-1">
-                          {c.code} · {c.name} · trạng thái {c.status}
+                {context.offers.map((c) => {
+                  const boundVersion = rows.find((v) => v.id === c.versionId);
+                  return (
+                    <li key={c.id} className="workspace-subcard space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-bold text-slate-900">
+                          {isTechnicalQaRecord(c.code + ' ' + c.name)
+                            ? 'Lớp QA đã duyệt · Đang tuyển sinh'
+                            : `${c.code} · ${c.name}`}
                         </p>
-                      </details>
-                    )}
-                  </li>
-                ))}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {boundVersion && (
+                            <span className="badge-info">v{boundVersion.number}</span>
+                          )}
+                          <span className={OFFER_STATUS_BADGE[c.status] ?? 'badge-info'}>
+                            {OFFER_STATUS_LABEL[c.status] ?? c.status}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-sm text-slate-700">
+                        Học phí cố định:{' '}
+                        <strong className="text-indigo-950">
+                          {c.approvedTuitionFeeVnd === null
+                            ? 'Chưa xác định'
+                            : `${new Intl.NumberFormat('vi-VN').format(c.approvedTuitionFeeVnd)} VND`}
+                        </strong>
+                      </p>
+                      {c.enrollmentStart && c.enrollmentEnd && (
+                        <p className="text-xs text-slate-600">
+                          Tuyển sinh: {schoolDate(c.enrollmentStart)} – {schoolDate(c.enrollmentEnd)}
+                        </p>
+                      )}
+                      {c.classStart && c.classEnd && (
+                        <p className="text-xs text-slate-600">
+                          Thời gian học: {schoolDate(c.classStart)} – {schoolDate(c.classEnd)}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-3 pt-1 text-sm font-semibold">
+                        <Link
+                          className="inline-flex items-center gap-1 text-indigo-700 hover:underline"
+                          to={'/classes/' + c.id}
+                        >
+                          <ClipboardCheck size={14} aria-hidden="true" />
+                          Mở lớp đã duyệt
+                        </Link>
+                        <Link
+                          className="inline-flex items-center gap-1 text-slate-700 hover:text-indigo-700 hover:underline"
+                          to={'/academic/classes/' + c.id}
+                        >
+                          Quản lý lớp học vụ
+                        </Link>
+                      </div>
+                      {isTechnicalQaRecord(c.code + ' ' + c.name) && (
+                        <details className="audit-disclosure">
+                          <summary>Thông tin lớp gốc</summary>
+                          <p className="mt-1">
+                            {c.code} · {c.name} · trạng thái {c.status}
+                          </p>
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -838,14 +967,17 @@ function Versions({ courseId }: { courseId: string }) {
         onConfirm={() => {
           if (!pendingSubmit) return;
           const targetVersion = pendingSubmit;
-          void run(async () => {
-            await planningApi.write('versions/' + targetVersion.id + '/submit', {
-              expectedLockVersion: targetVersion.lockVersion,
-              reason: targetVersion.reason,
-            });
-            setPendingSubmit(undefined);
-            setMessage('Đã gửi yêu cầu phê duyệt phiên bản thành công.');
-          });
+          void run(
+            async () => {
+              await planningApi.write('versions/' + targetVersion.id + '/submit', {
+                expectedLockVersion: targetVersion.lockVersion,
+                reason: targetVersion.reason,
+              });
+              setPendingSubmit(undefined);
+              setMessage('Đã gửi yêu cầu phê duyệt phiên bản thành công.');
+            },
+            'Không thể gửi duyệt phiên bản. Vui lòng kiểm tra lại trạng thái phiên bản và thử lại.',
+          );
         }}
       >
         {pendingSubmit && (

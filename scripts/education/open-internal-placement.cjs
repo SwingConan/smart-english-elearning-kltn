@@ -117,12 +117,21 @@ function wavSeconds(bytes) {
       await db.query(`CREATE UNIQUE INDEX placement_preview_once ON test_attempts("learnerId","placementVersionId")
         WHERE "placementVersionId" IS NOT NULL AND "placementVersionId" NOT IN ('${sources[0]}'::uuid,'${sources[1]}'::uuid)`);
     }
-    await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS placement_internal_active_once ON test_attempts("learnerId","placementVersionId")
-      WHERE "placementVersionId" IN ('${sources[0]}'::uuid,'${sources[1]}'::uuid) AND status='IN_PROGRESS'`);
+    await db.query('DROP INDEX IF EXISTS public.placement_internal_active_once');
+    await db.query('DROP INDEX IF EXISTS public.test_attempts_placement_in_progress_key');
+    await db.query(`CREATE UNIQUE INDEX test_attempts_placement_in_progress_key
+      ON public.test_attempts USING btree ("testId", "learnerId")
+      WHERE status = 'IN_PROGRESS'::"TestAttemptStatus"
+        AND "enrollmentId" IS NULL
+        AND "classAssessmentId" IS NULL
+        AND "placementVersionId" IS NULL`);
     await db.query(`CREATE OR REPLACE FUNCTION public.placement_internal_attempt_guard() RETURNS trigger LANGUAGE plpgsql AS $$
       DECLARE previous_number integer;
       BEGIN
-        IF NEW."placementVersionId" IS NULL OR NEW."placementVersionId" NOT IN ('${sources[0]}'::uuid,'${sources[1]}'::uuid) THEN RETURN NEW; END IF;
+        IF NEW."placementVersionId" IS NULL OR NOT EXISTS (
+          SELECT 1 FROM placement_internal_releases r
+          WHERE r."sourceId"=NEW."placementVersionId" AND r."decisionId"='${decisionId}'
+        ) THEN RETURN NEW; END IF;
         PERFORM pg_advisory_xact_lock(842030);
         IF TG_OP='UPDATE' THEN
           IF NEW."attemptNumber" IS DISTINCT FROM OLD."attemptNumber" THEN RAISE EXCEPTION 'INTERNAL_ATTEMPT_NUMBER_IMMUTABLE' USING ERRCODE='23514'; END IF;
@@ -133,7 +142,9 @@ function wavSeconds(bytes) {
           IF current_setting('app.placement_internal_release',true) IS DISTINCT FROM '${decisionId}' OR
             NOT EXISTS(SELECT 1 FROM placement_internal_releases r JOIN placement_source_versions v ON v.id=r."sourceId"
               WHERE r."sourceId"=NEW."placementVersionId" AND r."sourceHash"=v."sourceHash" AND r."decisionId"='${decisionId}' AND r.active=true) OR
-            EXISTS(SELECT 1 FROM test_attempts WHERE "learnerId"=NEW."learnerId" AND "placementVersionId"=NEW."placementVersionId" AND status<>'SUBMITTED')
+            EXISTS(SELECT 1 FROM test_attempts t LEFT JOIN placement_sittings s ON s."attemptId"=t.id
+              WHERE t."learnerId"=NEW."learnerId" AND t."placementVersionId"=NEW."placementVersionId"
+                AND t.status<>'SUBMITTED' AND COALESCE(s.phase,'')<>'BLOCKED_REVIEW')
           THEN RAISE EXCEPTION 'INTERNAL_RETAKE_NOT_AUTHORIZED' USING ERRCODE='23514'; END IF;
           PERFORM br136_bank_check.assert_target(); PERFORM w04b_actor();
         END IF;

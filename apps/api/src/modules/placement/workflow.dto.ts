@@ -35,6 +35,7 @@ export class WorkflowPolicyDto extends WorkflowReasonDto {
 }
 export class WorkflowStartDto extends PlacementPreviewStartDto {
   @IsUUID() policyId!: string;
+  @IsOptional() @IsBoolean() forceNew?: boolean;
 }
 export class WorkflowCommandDto extends PlacementPreviewCommandDto {
   @IsIn(['NEXT', 'BREAK', 'INCIDENT']) action!: 'NEXT' | 'BREAK' | 'INCIDENT';

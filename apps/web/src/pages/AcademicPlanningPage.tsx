@@ -175,7 +175,7 @@ export function AcademicPlanningPage() {
     ])
       .then(([c, r, i, cal]) => {
         if (live) {
-          setClasses(c.data.filter((c) => c.course.createdById === user?.id));
+          setClasses(c.data);
           setRooms(r.data);
           setInstructors(i);
           setAllSessions(cal.data ?? []);
@@ -231,14 +231,6 @@ export function AcademicPlanningPage() {
       setBusy(false);
     }
   }
-  const submit = (kind: string, row: Assignment | Session) =>
-    action(async () => {
-      await planningApi.write(kind + '/' + row.id + '/submit', {
-        expectedLockVersion: row.lockVersion,
-        reason: row.reason,
-      });
-      setMessage('Đã gửi yêu cầu phê duyệt thành công.');
-    });
   const saveRoom = (e: FormEvent) => {
     e.preventDefault();
     void action(async () => {
@@ -1123,23 +1115,13 @@ export function AcademicPlanningPage() {
                             Xem lịch sử buổi
                           </button>
                           {selectedWeekSession.state === 'DRAFT' && selectedWeekSession.proposedBy === user?.id && (
-                            <>
-                              <button
-                                type="button"
-                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                onClick={() => chooseSession(selectedWeekSession)}
-                              >
-                                Sửa nháp
-                              </button>
-                              <button
-                                type="button"
-                                className="rounded bg-[#76a35e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#658f4f]"
-                                disabled={busy}
-                                onClick={() => void submit('sessions', selectedWeekSession)}
-                              >
-                                Gửi duyệt buổi
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              onClick={() => chooseSession(selectedWeekSession)}
+                            >
+                              Chỉnh sửa buổi
+                            </button>
                           )}
                           {selectedWeekSession.state === 'PUBLISHED' && (
                             <>
@@ -1257,23 +1239,13 @@ export function AcademicPlanningPage() {
                                   Xem lịch sử buổi
                                 </button>
                                 {s.state === 'DRAFT' && s.proposedBy === user?.id && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                      onClick={() => chooseSession(s)}
-                                    >
-                                      Sửa nháp
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="rounded bg-[#76a35e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#658f4f]"
-                                      disabled={busy}
-                                      onClick={() => void submit('sessions', s)}
-                                    >
-                                      Gửi duyệt buổi
-                                    </button>
-                                  </>
+                                  <button
+                                    type="button"
+                                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                    onClick={() => chooseSession(s)}
+                                  >
+                                    Chỉnh sửa buổi
+                                  </button>
                                 )}
                                 {s.state === 'PUBLISHED' && (
                                   <>
@@ -1414,17 +1386,8 @@ export function AcademicPlanningPage() {
                                 {academicState(a.state)}
                               </span>
                             </td>
-                            <td>
-                              {a.state === 'DRAFT' && a.proposedBy === user?.id && (
-                                <button
-                                  type="button"
-                                  className="rounded bg-[#76a35e] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#658f4f]"
-                                  disabled={busy}
-                                  onClick={() => void submit('assignments', a)}
-                                >
-                                  Gửi duyệt phân công
-                                </button>
-                              )}
+                            <td className="text-xs text-slate-500">
+                              {a.state === 'PUBLISHED' ? 'Đang hiệu lực' : 'Đã lưu'}
                             </td>
                           </tr>
                         ))}

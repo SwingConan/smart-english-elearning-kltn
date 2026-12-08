@@ -53,6 +53,10 @@ function ClassDetails({ id }: { id: string }) {
     [busy, setBusy] = useState(false),
     [page, setPage] = useState(1);
   const [setupState, setSetupState] = useState({
+    name: '',
+    maxStudents: 20,
+    pricingType: 'PAID',
+    tuitionFeeVnd: 0,
     status: 'OPEN',
     modality: 'OFFLINE',
     instructorId: '',
@@ -74,38 +78,16 @@ function ClassDetails({ id }: { id: string }) {
   const [roadmapDraft, setRoadmapDraft] = useState<RoadmapItem[]>([]);
   const [editingRoadmap, setEditingRoadmap] = useState(false);
   const [weekFilter, setWeekFilter] = useState<'ALL' | number>('ALL');
-  const [form, setForm] = useState({
-    name: '',
-    code: '',
-    modality: 'ONLINE',
-    maxStudents: 20,
-    pricingType: 'FREE',
-    tuitionFeeVnd: 0,
-    reason: '',
-  });
-  const [slot, setSlot] = useState({
-      dayOfWeek: 1,
-      startTime: '18:00',
-      endTime: '19:30',
-      locationText: '',
-      reason: '',
-    }),
-    [slotId, setSlotId] = useState<string>();
   const hydrateClass = (cls: AcademicClass) => {
     setC(cls);
-    setForm((f) => ({
-      ...f,
-      name: cls.name,
-      code: cls.code,
-      modality: cls.modality,
-      maxStudents: cls.maxStudents ?? 20,
-      pricingType: cls.pricingType,
-      tuitionFeeVnd: cls.tuitionFeeVnd ?? 0,
-    }));
     const startYmd = cls.classStart
       ? new Date(new Date(cls.classStart).getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10)
       : '';
     setSetupState({
+      name: cls.name,
+      maxStudents: cls.maxStudents ?? 20,
+      pricingType: cls.pricingType,
+      tuitionFeeVnd: cls.tuitionFeeVnd ?? 0,
       status: cls.status,
       modality: cls.modality,
       instructorId: cls.instructor?.id ?? '',
@@ -176,17 +158,6 @@ function ClassDetails({ id }: { id: string }) {
       setBusy(false);
     }
   };
-  const save = (e: FormEvent) => {
-    e.preventDefault();
-    if (c)
-      void run(() =>
-        academicApi.write(
-          '/classes/' + id,
-          { ...form, courseId: c.courseId, expectedUpdatedAt: c.updatedAt },
-          'PATCH',
-        ),
-      );
-  };
   const saveDirectSetup = async (e: FormEvent) => {
     e.preventDefault();
     if (!c) return;
@@ -194,7 +165,17 @@ function ClassDetails({ id }: { id: string }) {
     setError('');
     setNotice('');
     try {
+      const canEditPrice = c.canEditTuition ?? (!c.versionId && c.activeLearnerCount === 0);
       const updated = await academicApi.setupClass(id, {
+        name: setupState.name.trim() || c.name,
+        maxStudents: Number(setupState.maxStudents) || 20,
+        ...(canEditPrice
+          ? {
+              pricingType: setupState.pricingType,
+              tuitionFeeVnd:
+                setupState.pricingType === 'FREE' ? 0 : Number(setupState.tuitionFeeVnd) || 0,
+            }
+          : {}),
         status: setupState.status,
         modality: setupState.modality,
         instructorId: setupState.instructorId || null,
@@ -217,8 +198,12 @@ function ClassDetails({ id }: { id: string }) {
       });
       hydrateClass(updated);
       setNotice('Đã lưu cấu hình vận hành, phòng học và lịch tuần cố định.');
-    } catch {
-      setError('Không thể lưu thiết lập lớp. Vui lòng kiểm tra giờ học không bị trùng lặp.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Không thể lưu thiết lập lớp. Vui lòng kiểm tra giờ học không bị trùng lặp.',
+      );
     } finally {
       setBusy(false);
     }
@@ -230,8 +215,18 @@ function ClassDetails({ id }: { id: string }) {
     setError('');
     setNotice('');
     try {
+      const canEditPrice = c.canEditTuition ?? (!c.versionId && c.activeLearnerCount === 0);
       // Save weekly setup first if there are unsaved slots/dates so generation uses latest inputs
       await academicApi.setupClass(id, {
+        name: setupState.name.trim() || c.name,
+        maxStudents: Number(setupState.maxStudents) || 20,
+        ...(canEditPrice
+          ? {
+              pricingType: setupState.pricingType,
+              tuitionFeeVnd:
+                setupState.pricingType === 'FREE' ? 0 : Number(setupState.tuitionFeeVnd) || 0,
+            }
+          : {}),
         status: setupState.status,
         modality: setupState.modality,
         instructorId: setupState.instructorId || null,
@@ -285,18 +280,15 @@ function ClassDetails({ id }: { id: string }) {
     setError('');
     setNotice('');
     try {
-      const updated = await academicApi.saveRoadmap(
-        id,
-        roadmapDraft.map((item, idx) => ({
-          ...item,
-          orderIndex: idx,
-        })),
-        true,
-      );
+      const updated = await academicApi.saveRoadmap(id, roadmapDraft, true);
       hydrateClass(updated);
-      setNotice('Đã lưu Bản đồ lộ trình lớp học và đồng bộ sang lịch buổi học chính thức.');
-    } catch {
-      setError('Không thể lưu bản đồ lớp học. Vui lòng kiểm tra ngày giờ hợp lệ cho từng buổi.');
+      setNotice('Đã lưu Bản đồ lộ trình lớp học và đồng bộ sang lịch buổi học.');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Không thể lưu bản đồ lớp học. Vui lòng kiểm tra ngày giờ hợp lệ cho từng buổi.',
+      );
     } finally {
       setBusy(false);
     }
@@ -312,7 +304,9 @@ function ClassDetails({ id }: { id: string }) {
       setNotice(
         res.createdCount > 0
           ? `Đã khởi tạo ${res.createdCount} học phần LMS mới (tổng ${res.totalSections} học phần) cho giảng viên.`
-          : `Lớp đã có đủ ${res.totalSections} học phần LMS theo khung chương trình.`,
+          : res.deferredToInstructor
+            ? `Khung chương trình đã sẵn sàng (hiện có ${res.totalSections} học phần LMS). Học phần mới sẽ do Giảng viên phụ trách trực tiếp khởi tạo khi vào không gian giảng dạy.`
+            : `Lớp đã có đủ ${res.totalSections} học phần LMS theo khung chương trình.`,
       );
     } catch {
       setError('Không thể đồng bộ học phần LMS lúc này.');
@@ -321,19 +315,6 @@ function ClassDetails({ id }: { id: string }) {
     }
   };
 
-  const saveSlot = (e: FormEvent) => {
-    e.preventDefault();
-    if (c)
-      void run(async () => {
-        await academicApi.write(
-          '/classes/' + id + '/weekly-templates' + (slotId ? '/' + slotId : ''),
-          { ...slot, expectedUpdatedAt: c.updatedAt },
-          slotId ? 'PATCH' : 'POST',
-        );
-        setSlotId(undefined);
-        setSlot((s) => ({ ...s, reason: '' }));
-      });
-  };
   return (
     <main className="space-y-6">
       <div>
@@ -375,17 +356,20 @@ function ClassDetails({ id }: { id: string }) {
                   </strong>{' '}
                   (chưa bao gồm học viên chờ thanh toán)
                 </span>
+                <span>
+                  · Học phí:{' '}
+                  <strong className="text-[#2f5d1e]">
+                    {c.pricingType === 'FREE'
+                      ? 'Miễn phí'
+                      : `${new Intl.NumberFormat('vi-VN').format(c.tuitionFeeVnd ?? 0)} VND`}
+                  </strong>
+                </span>
                 {c.totalSessions && (
                   <span>
                     · {c.totalSessions} buổi ({c.totalPeriods ?? c.totalSessions * (c.periodsPerSession ?? 3)} tiết · 45p/tiết)
                   </span>
                 )}
               </div>
-              {!c.editable && (
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1 inline-block">
-                  Thông tin gốc lớp nháp đã khóa chỉnh sửa. Thay đổi lịch buổi lẻ thực hiện tại trang Quản lý lịch giảng dạy hoặc bên dưới.
-                </p>
-              )}
             </div>
             <button
               className={control + ' font-semibold'}
@@ -396,227 +380,23 @@ function ClassDetails({ id }: { id: string }) {
             </button>
           </header>
 
-          <details
-            open={c.editable}
-            className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
-          >
-            <summary className="cursor-pointer select-none text-sm font-bold text-slate-800">
-              Thông tin mở lớp &amp; Mẫu tuần dự kiến{' '}
-              <span className="ml-2 font-normal text-xs text-slate-500">
-                ({c.editable ? 'Đang mở chỉnh sửa bản nháp' : 'Chỉ đọc — nhấn để mở/thu gọn'})
-              </span>
-            </summary>
-            <form
-              className="mt-4 grid gap-4 md:grid-cols-2"
-              onSubmit={save}
-            >
-              <label>
-                Tên lớp
-                <input
-                  className={control + ' block w-full'}
-                  required
-                  disabled={!c.editable || busy}
-                  value={form.name}
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                />
-              </label>
-              <label>
-                Mã lớp
-                <input
-                  className={control + ' block w-full'}
-                  required
-                  pattern="[A-Za-z0-9_\-]{2,60}"
-                  disabled={!c.editable || busy}
-                  value={form.code}
-                  onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))}
-                />
-              </label>
-              <label>
-                Sĩ số tối đa
-                <input
-                  className={control + ' block w-full'}
-                  type="number"
-                  min={1}
-                  max={1000}
-                  required
-                  disabled={!c.editable || busy}
-                  value={form.maxStudents}
-                  onChange={(e) => setForm((f) => ({ ...f, maxStudents: Number(e.target.value) }))}
-                />
-              </label>
-              <label>
-                Hình thức
-                <select
-                  className={control + ' block w-full'}
-                  disabled={!c.editable || busy}
-                  value={form.modality}
-                  onChange={(e) => setForm((f) => ({ ...f, modality: e.target.value }))}
-                >
-                  {['ONLINE', 'OFFLINE', 'HYBRID'].map((s) => (
-                    <option key={s} value={s}>
-                      {MODALITY_LABELS[s] ?? s}
-                    </option>
+          {user?.role !== 'ACADEMIC_MANAGER' && (
+            <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+              <h2 className="text-base font-bold text-slate-900">Lịch học cố định hằng tuần</h2>
+              {c.scheduleSlots.length > 0 ? (
+                <ul className="divide-y divide-slate-100 text-sm text-slate-700">
+                  {c.scheduleSlots.map((s) => (
+                    <li className="flex flex-wrap items-center gap-3 py-2.5" key={s.id}>
+                      <span className="font-semibold text-slate-900">{weekdays[s.dayOfWeek]}</span> ·{' '}
+                      {s.startTime}–{s.endTime} · {s.locationText ?? 'Chưa có địa điểm'}
+                    </li>
                   ))}
-                </select>
-              </label>
-            <label>
-              Loại học phí nháp
-              <select
-                className={control + ' block w-full'}
-                disabled={!c.editable || busy}
-                value={form.pricingType}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, pricingType: e.target.value, tuitionFeeVnd: 0 }))
-                }
-              >
-                <option value="FREE">Miễn phí</option>
-                <option value="PAID">Có học phí</option>
-              </select>
-            </label>
-            <label>
-              Học phí nháp (VND)
-              <input
-                className={control + ' block w-full'}
-                type="number"
-                min={form.pricingType === 'FREE' ? 0 : 1}
-                max={1000000000}
-                disabled={!c.editable || busy || form.pricingType === 'FREE'}
-                value={form.tuitionFeeVnd}
-                onChange={(e) => setForm((f) => ({ ...f, tuitionFeeVnd: Number(e.target.value) }))}
-              />
-            </label>
-            {c.editable && (
-              <>
-                <label>
-                  Lý do thay đổi
-                  <textarea
-                    className={control + ' block w-full'}
-                    required
-                    minLength={10}
-                    maxLength={500}
-                    value={form.reason}
-                    onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
-                  />
-                </label>
-                <button className={control} disabled={busy}>
-                  Lưu lớp nháp
-                </button>
-              </>
-            )}
-          </form>
-          <section className="space-y-3 rounded-xl border bg-white p-5">
-            <h2 className="text-xl font-bold">Lịch tuần dự kiến</h2>
-            <p>
-              Giờ địa phương Asia/Ho_Chi_Minh. Đây là mẫu tuần, chưa phải lịch buổi học chính thức
-              hoặc xác nhận phòng/giảng viên.
-            </p>
-            <ul className="divide-y">
-              {c.scheduleSlots.map((s) => (
-                <li className="flex flex-wrap items-center gap-3 py-3" key={s.id}>
-                  {weekdays[s.dayOfWeek]} · {s.startTime}–{s.endTime} ·{' '}
-                  {s.locationText ?? 'Chưa có địa điểm'}
-                  {c.editable && (
-                    <>
-                      <button
-                        className={control}
-                        disabled={busy}
-                        onClick={() => {
-                          setSlotId(s.id);
-                          setSlot({
-                            dayOfWeek: s.dayOfWeek,
-                            startTime: s.startTime,
-                            endTime: s.endTime,
-                            locationText: s.locationText ?? '',
-                            reason: '',
-                          });
-                        }}
-                      >
-                        Sửa khung giờ
-                      </button>
-                      <button
-                        className={control}
-                        disabled={busy || slot.reason.trim().length < 10}
-                        onClick={() =>
-                          void run(() =>
-                            academicApi.write(
-                              '/classes/' + id + '/weekly-templates/' + s.id,
-                              { expectedUpdatedAt: c.updatedAt, reason: slot.reason },
-                              'DELETE',
-                            ),
-                          )
-                        }
-                      >
-                        Xóa khung giờ
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {!c.scheduleSlots.length && <p>Chưa có mẫu tuần.</p>}
-            {c.editable && (
-              <form className="grid gap-3 md:grid-cols-3" onSubmit={saveSlot}>
-                <label>
-                  Ngày trong tuần
-                  <select
-                    className={control + ' block w-full'}
-                    value={slot.dayOfWeek}
-                    onChange={(e) => setSlot((s) => ({ ...s, dayOfWeek: Number(e.target.value) }))}
-                  >
-                    {[1, 2, 3, 4, 5, 6, 7].map((d) => (
-                      <option value={d} key={d}>
-                        {weekdays[d]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Bắt đầu
-                  <input
-                    className={control + ' block w-full'}
-                    type="time"
-                    required
-                    value={slot.startTime}
-                    onChange={(e) => setSlot((s) => ({ ...s, startTime: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  Kết thúc
-                  <input
-                    className={control + ' block w-full'}
-                    type="time"
-                    required
-                    value={slot.endTime}
-                    onChange={(e) => setSlot((s) => ({ ...s, endTime: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  Địa điểm dự kiến
-                  <input
-                    className={control + ' block w-full'}
-                    maxLength={300}
-                    value={slot.locationText}
-                    onChange={(e) => setSlot((s) => ({ ...s, locationText: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  Lý do sửa lịch tuần
-                  <textarea
-                    className={control + ' block w-full'}
-                    required
-                    minLength={10}
-                    maxLength={500}
-                    value={slot.reason}
-                    onChange={(e) => setSlot((s) => ({ ...s, reason: e.target.value }))}
-                  />
-                </label>
-                <button className={control} disabled={busy}>
-                  {slotId ? 'Lưu khung giờ' : 'Thêm khung giờ'}
-                </button>
-              </form>
-            )}
-          </section>
-          </details>
+                </ul>
+              ) : (
+                <p className="text-sm text-slate-500">Chưa có ca học cố định trong tuần.</p>
+              )}
+            </section>
+          )}
 
           {user?.role === 'ACADEMIC_MANAGER' && (
             <>
@@ -625,10 +405,10 @@ function ClassDetails({ id }: { id: string }) {
                   <div>
                     <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
                       <CalendarDays className="h-5 w-5 text-[#5e9141]" aria-hidden="true" />
-                      Thiết lập vận hành, Phòng học &amp; Lịch tuần cố định
+                      Thiết lập vận hành, Học phí, Phòng học &amp; Lịch tuần cố định
                     </h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Quy ước chuẩn: 1 tiết = {c.minutesPerPeriod ?? 45} phút. Lưu cấu hình ở đây sẽ cập nhật trực tiếp trạng thái mở lớp, phòng học, giảng viên và thời lượng hiển thị ra Danh mục khóa học.
+                      Quy ước chuẩn: 1 tiết = {c.minutesPerPeriod ?? 45} phút. Lưu cấu hình ở đây sẽ áp dụng trực tiếp học phí, trạng thái mở lớp, phòng học, giảng viên và thời lượng hiển thị ra Danh mục khóa học.
                     </p>
                   </div>
                   <span className="rounded-full bg-[#e9f2e4] px-3 py-1 text-xs font-semibold text-[#2f5d1e]">
@@ -638,6 +418,76 @@ function ClassDetails({ id }: { id: string }) {
 
                 <form className="space-y-4" onSubmit={(e) => void saveDirectSetup(e)}>
                   <div className="grid gap-3 md:grid-cols-3">
+                    <label className="text-xs font-semibold text-slate-700 md:col-span-2">
+                      Tên lớp học
+                      <input
+                        className={control + ' mt-1 block w-full font-normal'}
+                        required
+                        value={setupState.name}
+                        onChange={(e) => setSetupState((s) => ({ ...s, name: e.target.value }))}
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">
+                      Sĩ số tối đa
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        required
+                        className={control + ' mt-1 block w-full font-normal'}
+                        value={setupState.maxStudents}
+                        onChange={(e) =>
+                          setSetupState((s) => ({ ...s, maxStudents: Number(e.target.value) || 20 }))
+                        }
+                      />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">
+                      Loại học phí
+                      <select
+                        className={
+                          control +
+                          ' mt-1 block w-full font-normal disabled:bg-slate-100 disabled:text-slate-400'
+                        }
+                        disabled={!(c.canEditTuition ?? (!c.versionId && c.activeLearnerCount === 0))}
+                        value={setupState.pricingType}
+                        onChange={(e) =>
+                          setSetupState((s) => ({
+                            ...s,
+                            pricingType: e.target.value,
+                            tuitionFeeVnd: e.target.value === 'FREE' ? 0 : s.tuitionFeeVnd || 1850000,
+                          }))
+                        }
+                      >
+                        <option value="PAID">Có học phí</option>
+                        <option value="FREE">Miễn phí (0 VND)</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700 md:col-span-2">
+                      Học phí lớp học (VND){' '}
+                      {!(c.canEditTuition ?? (!c.versionId && c.activeLearnerCount === 0)) && (
+                        <span className="font-normal text-slate-500">
+                          (Đã khóa chỉnh sửa để bảo vệ học viên đã ghi danh)
+                        </span>
+                      )}
+                      <input
+                        type="number"
+                        min={setupState.pricingType === 'FREE' ? 0 : 1}
+                        max={1000000000}
+                        disabled={
+                          setupState.pricingType === 'FREE' ||
+                          !(c.canEditTuition ?? (!c.versionId && c.activeLearnerCount === 0))
+                        }
+                        required={setupState.pricingType === 'PAID'}
+                        className={
+                          control +
+                          ' mt-1 block w-full font-normal disabled:bg-slate-100 disabled:text-slate-400'
+                        }
+                        value={setupState.tuitionFeeVnd}
+                        onChange={(e) =>
+                          setSetupState((s) => ({ ...s, tuitionFeeVnd: Number(e.target.value) }))
+                        }
+                      />
+                    </label>
                     <label className="text-xs font-semibold text-slate-700">
                       Trạng thái lớp trên Danh mục
                       <select

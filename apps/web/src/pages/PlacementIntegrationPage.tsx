@@ -289,7 +289,7 @@ function PlacementIntegrationContent() {
                         {item.status === 'SUBMITTED'
                           ? 'Đã nộp bài'
                           : item.status === 'BLOCKED_REVIEW'
-                            ? 'Chờ trung tâm kiểm tra'
+                            ? 'Phiên đã kết thúc'
                             : 'Đang ghi nhận'}
                       </span>
                     </div>
@@ -322,6 +322,10 @@ function PlacementIntegrationContent() {
                       >
                         Xem kết quả &amp; gợi ý →
                       </Link>
+                    ) : item.status === 'BLOCKED_REVIEW' ? (
+                      <span className="text-xs text-slate-500">
+                        Phiên làm bài đã đóng (chưa nộp bài).
+                      </span>
                     ) : (
                       <span className="text-xs text-slate-500">
                         Trung tâm sẽ thông báo khi có kết quả.
@@ -404,9 +408,14 @@ function StudentPlacementActionCard({
     }));
   };
 
-  const validateAndStart = async () => {
+  const validateAndStart = async (forceNew = false) => {
     if (starting || (!canStartOfficial && !canStartPreview) || !matchingSource) return;
-    if (config.fullExamEnabled && matchingSource.attemptId && !matchingSource.retakeAllowed) {
+    if (
+      !forceNew &&
+      config.fullExamEnabled &&
+      matchingSource.attemptId &&
+      !matchingSource.retakeAllowed
+    ) {
       navigate(
         `/placement/sittings/${matchingSource.attemptId}${matchingSource.attemptStatus === 'SUBMITTED' ? '/result' : ''}`,
       );
@@ -435,15 +444,29 @@ function StudentPlacementActionCard({
       writing = w;
     }
     setStarting(true);
+    const payload = {
+      mode: draft.mode,
+      sourceVersionId: matchingSource.id,
+      ...(config.fullExamEnabled
+        ? { policyId: matchingSource.policyId, ...(forceNew ? { forceNew: true } : {}) }
+        : {}),
+      goalLR: lr,
+      ...(draft.mode === 'FOUR_SKILLS' ? { goalSpeaking: speaking, goalWriting: writing } : {}),
+      idempotencyKey: crypto.randomUUID(),
+    };
     try {
-      const res = await placementIntegration.start({
-        mode: draft.mode,
-        sourceVersionId: matchingSource.id,
-        ...(config.fullExamEnabled ? { policyId: matchingSource.policyId } : {}),
-        goalLR: lr,
-        ...(draft.mode === 'FOUR_SKILLS' ? { goalSpeaking: speaking, goalWriting: writing } : {}),
-        idempotencyKey: crypto.randomUUID(),
-      });
+      let res: { attemptId: string; examPath: string; resumed: boolean };
+      try {
+        res = await placementIntegration.start(payload);
+      } catch (err: unknown) {
+        const status = (err as { status?: number })?.status;
+        if (!status || status >= 500) {
+          await new Promise((r) => setTimeout(r, 1200));
+          res = await placementIntegration.start(payload);
+        } else {
+          throw err;
+        }
+      }
       navigate(res.examPath);
     } catch {
       setFormError('Chưa thể mở bài kiểm tra vào lúc này. Vui lòng thử lại sau.');
@@ -572,22 +595,38 @@ function StudentPlacementActionCard({
 
       <div className="flex flex-wrap items-center gap-3 pt-1">
         {canStartOfficial ? (
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={starting}
-            onClick={() => void validateAndStart()}
-          >
-            {matchingSource?.retakeAllowed
-              ? 'Bắt đầu lượt mới'
-              : matchingSource?.attemptId
-                ? matchingSource.attemptStatus === 'SUBMITTED'
-                  ? 'Xem kết quả'
-                  : 'Tiếp tục làm bài'
-                : starting
-                  ? 'Đang mở bài…'
-                  : 'Bắt đầu làm bài'}
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={starting}
+              onClick={() => void validateAndStart(false)}
+            >
+              {starting
+                ? 'Đang mở bài…'
+                : matchingSource?.retakeAllowed
+                  ? matchingSource.attemptStatus === 'SUBMITTED'
+                    ? 'Bắt đầu lượt mới'
+                    : 'Bắt đầu làm bài'
+                  : matchingSource?.attemptId
+                    ? matchingSource.attemptStatus === 'SUBMITTED'
+                      ? 'Xem kết quả'
+                      : 'Tiếp tục làm bài'
+                    : 'Bắt đầu làm bài'}
+            </button>
+            {matchingSource?.attemptId &&
+              !matchingSource.retakeAllowed &&
+              matchingSource.attemptStatus !== 'SUBMITTED' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={starting}
+                  onClick={() => void validateAndStart(true)}
+                >
+                  Bắt đầu lượt mới
+                </button>
+              )}
+          </>
         ) : (
           <>
             <button type="button" className="btn-primary opacity-60 cursor-not-allowed" disabled>
@@ -598,21 +637,23 @@ function StudentPlacementActionCard({
                 type="button"
                 className="btn-secondary text-sm"
                 disabled={starting}
-                onClick={() => void validateAndStart()}
+                onClick={() => void validateAndStart(false)}
               >
                 {starting ? 'Đang mở bản xem thử…' : 'Mở bản xem thử nội bộ'}
               </button>
             )}
           </>
         )}
-        {matchingSource?.retakeAllowed && matchingSource.attemptId && (
-          <Link
-            className="btn-secondary"
-            to={`/placement/sittings/${matchingSource.attemptId}/result`}
-          >
-            Xem kết quả lượt trước
-          </Link>
-        )}
+        {matchingSource?.retakeAllowed &&
+          matchingSource.attemptId &&
+          matchingSource.attemptStatus === 'SUBMITTED' && (
+            <Link
+              className="btn-secondary"
+              to={`/placement/sittings/${matchingSource.attemptId}/result`}
+            >
+              Xem kết quả lượt trước
+            </Link>
+          )}
       </div>
     </div>
   );

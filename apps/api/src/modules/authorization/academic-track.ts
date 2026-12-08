@@ -35,7 +35,6 @@ export const STUDENT_AFFAIRS_TRACK_CAPABILITIES = [
   'knowledge.review',
   'knowledge.publish',
   'support.application.review',
-  'support.referral.respond',
   'support.taxonomy.author',
   'support.taxonomy.approve',
   'academic.admission.approve',
