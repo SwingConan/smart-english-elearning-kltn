@@ -20,6 +20,8 @@ function section(strategy: string, field: string) {
     properties: { strategy: { type: 'string', enum: [strategy] }, [field]: stringArray },
   };
 }
+// Khuôn JSON cố định ép Google Gemini chỉ được trả về tối đa 5 mã cho mỗi nhóm:
+// (1) domainCodes: mảng kiến thức yếu, (2) courseVersionIds: khóa học phù hợp, (3) articlePaths: bài tự học
 export const ADVICE_RESPONSE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -32,7 +34,10 @@ export const ADVICE_RESPONSE_SCHEMA = {
   },
 };
 
-/** Only enum decisions and server-owned references may cross the model boundary. No model prose is rendered. */
+/**
+ * Kiểm duyệt chéo 3 danh sách mã Gemini vừa chọn (chặn ngay nếu bịa mã lỗi, chọn lớp sai quy tắc hoặc bịa link ngoài),
+ * rồi lắp các mã hợp lệ vào mẫu câu tiếng Việt và kho lời khuyên chuẩn của hệ thống để hiển thị ra 3 khối tư vấn.
+ */
 export function renderStructuredAdvice(
   value: unknown,
   input: AiAdvisoryCustomProviderInput,
@@ -64,11 +69,13 @@ export function renderStructuredAdvice(
   }
   keys(value, ['schemaVersion', 'diagnosis', 'classFit', 'selfStudy']);
   if (value.schemaVersion !== ADVICE_SCHEMA_VERSION) invalid();
+  // Tách 3 nhóm mã mà Gemini vừa chọn lọc theo đúng khuôn BR136_V1
   const domainCodes = refs(value.diagnosis, 'EVIDENCE_REVIEW', 'domainCodes');
   const courseIds = refs(value.classFit, 'EXPLAIN_RULES', 'courseVersionIds');
   const paths = refs(value.selfStudy, 'GUIDED_PRACTICE', 'articlePaths');
   const d = input.diagnosis,
     r = input.recommendation;
+  // Chốt kiểm tra 1: Mọi mã chuyên đề AI chọn đều phải có thật trong kết quả bài làm và không được là UNCLASSIFIED
   const domains = domainCodes.map((code) => {
     const domain = d.knowledgeBreakdown.find(
       (k) => k.domainCode === code && code !== 'UNCLASSIFIED',
@@ -76,6 +83,7 @@ export function renderStructuredAdvice(
     if (!domain) throw new Error('SCORE_OR_ELIGIBILITY_MUTATION_BLOCKED: unknown domain');
     return domain;
   });
+  // Chốt kiểm tra 2: Mọi khóa học AI xếp hạng đều phải nằm trong nhóm đủ điều kiện đầu vào của hệ thống
   const courses = courseIds.map((id) => {
     const c = r.courseEvaluations.find(
       (c) =>
@@ -87,6 +95,7 @@ export function renderStructuredAdvice(
     if (!c) throw new Error('SCORE_OR_ELIGIBILITY_MUTATION_BLOCKED: unapproved course');
     return c;
   });
+  // Chốt kiểm tra 3: Mọi bài tự học AI gợi ý đều phải thuộc danh sách bài viết nội bộ đã xuất bản
   const resources = paths.map((path) => {
     const group = input.selfStudyGuidance.find((g) =>
       g.vettedResources.some((v) => v.path === path),
@@ -101,6 +110,7 @@ export function renderStructuredAdvice(
       throw new Error('UNVERIFIED_EXTERNAL_URL_BLOCKED');
     return { group: group!, resource };
   });
+  // Lắp nội dung tổng kết Nghe - Đọc, danh sách Part yếu (< 70%) và lời khuyên theo từng mã chuyên đề do AI chọn
   const s = d.overallSummary;
   const wrongTotal =
     s.lrCorrectCount === null ? 0 : Math.max(0, s.lrAnsweredCount - s.lrCorrectCount);
@@ -162,6 +172,7 @@ export function renderStructuredAdvice(
   ]
     .filter(Boolean)
     .join(' ');
+  // Ghép cầu nối giải thích từ kết quả bài thi sang chương trình ưu tiên & danh sách lớp đang mở còn chỗ
   const openClassSummary = [...r.availableClasses, ...r.unavailableClasses]
     .filter((c) => courseIds.includes(c.courseVersionId) && c.availabilityStatus === 'AVAILABLE_NOW')
     .map(
@@ -188,6 +199,7 @@ export function renderStructuredAdvice(
   ]
     .filter(Boolean)
     .join(' ');
+  // Trả về 3 đoạn nhận xét tiếng Việt hoàn chỉnh (không có chữ nào do AI tự viết bừa)
   return {
     fragments: value as unknown as AdviceFragments,
     diagnosisAdvisory: `${overall} ${s.balanceLabelVi} ${wrongPartsNote} ${evidence} ${productive}`
