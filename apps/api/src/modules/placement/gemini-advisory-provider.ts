@@ -12,50 +12,50 @@ import type {
 } from './placement-diagnosis-advisory';
 
 /**
- * Configuration options for the Gemini AI Advisory Provider.
- * Defaults are strictly offline / non-network.
+ * Cấu hình hoạt động cho bộ kết nối Gemini AI.
+ * Mặc định luôn tắt gọi mạng ngoài (offline) để đảm bảo an toàn khi chưa cấu hình key.
  */
 export interface GeminiAdvisoryConfig {
   /**
-   * Provider mode: 'NONE' (default, 100% offline) or 'GEMINI'.
+   * Chế độ nhà cung cấp: 'NONE' (mặc định, chỉ chạy quy tắc nội bộ) hoặc 'GEMINI'.
    */
   provider: 'NONE' | 'GEMINI';
 
   /**
-   * Gemini API Key (operator-injected at runtime only).
+   * Khóa API Google Gemini (chỉ được nạp từ biến môi trường lúc chạy server).
    */
   apiKey?: string;
 
   /**
-   * Supported Gemini model identifier (e.g. 'gemini-2.5-flash').
+   * Tên model Gemini được sử dụng (ví dụ: 'gemini-2.5-flash').
    */
   model: string;
 
   /**
-   * Request timeout in milliseconds (default: 4500ms).
+   * Thời gian chờ tối đa cho 1 lần gọi Gemini (mặc định 4500ms, quá giờ tự ngắt).
    */
   timeoutMs: number;
 
   /**
-   * Daily budget calls (default: 0). If 0 or negative, network calls are disabled.
+   * Giới hạn số lượt gọi Gemini tối đa mỗi ngày (nếu <= 0 sẽ khóa không gọi mạng).
    */
   dailyBudgetCalls: number;
 
   /**
-   * Staging enablement flag (operator control gate). Must be true to allow requests.
+   * Cờ cho phép chạy AI ở môi trường thử nghiệm/staging (phải là true mới gọi được Gemini).
    */
   stagingEnabled: boolean;
 
   /**
-   * Live verified flag (must remain false until operator and PO sign off independent proof).
+   * Cờ đánh dấu đã được kiểm chứng thực tế trên production.
    */
   liveVerified: boolean;
-  /** Runtime operator gate, checked even before returning cached advice. */
+  /** Hàm kiểm tra quyền vận hành tại thời điểm chạy, chạy trước cả khi trả kết quả từ cache. */
   operationGuard?: () => void;
 }
 
 /**
- * Injectable HTTP transport interface for Gemini API requests.
+ * Khuôn hàm gửi yêu cầu HTTP sang Google Gemini (cho phép thay bằng mock khi chạy unit test).
  */
 export type GeminiHttpTransport = (params: {
   endpoint: string;
@@ -69,7 +69,8 @@ export type GeminiHttpTransport = (params: {
 }>;
 
 /**
- * Result of building the de-identified prompt payload.
+ * Cấu trúc gói dữ liệu JSON ẩn danh gửi cho Gemini: chỉ chứa số liệu thống kê, mã chương trình đủ điều kiện
+ * và link bài tự học hợp lệ — tuyệt đối không chứa tên tuổi, email hay bài làm tự luận thô của học viên.
  */
 export interface DeidentifiedPromptPayload {
   mode: 'LR' | 'FOUR_SKILLS';
@@ -130,7 +131,7 @@ export interface DeidentifiedPromptPayload {
 }
 
 /**
- * Cached advisory entry.
+ * Một mục kết quả tư vấn được lưu tạm trong bộ nhớ RAM (cache 10 phút).
  */
 interface CacheEntry {
   candidate: AiAdvisoryRawCandidate;
@@ -138,7 +139,8 @@ interface CacheEntry {
 }
 
 /**
- * Native Node fetch transport implementation locked to Google Generative Language API.
+ * Dùng hàm `fetch` tích hợp sẵn của Node.js gọi thẳng REST API Google Gemini
+ * (không cài thêm SDK ngoài để nhẹ mã nguồn, khóa chặt địa chỉ Google và tự kiểm soát thời gian chờ).
  */
 export const defaultGoogleGeminiTransport: GeminiHttpTransport = async ({
   endpoint,
@@ -146,12 +148,12 @@ export const defaultGoogleGeminiTransport: GeminiHttpTransport = async ({
   body,
   signal,
 }) => {
-  // Hard security invariant: Endpoint MUST match Google Gemini API
+  // Chốt bảo mật cứng (chống SSRF): chỉ cho phép gọi đúng địa chỉ API chính chủ của Google Gemini
   if (!endpoint.startsWith('https://generativelanguage.googleapis.com/')) {
     throw new Error('SSRF_GUARD_REJECTED_NON_GOOGLE_ENDPOINT');
   }
 
-  // Safety invariant: In automated test environment, prevent real outbound requests unless mocked
+  // Chốt an toàn khi chạy test tự động: chặn gọi mạng thật ra Google nếu chưa truyền mock transport
   if (
     process.env.NODE_ENV === 'test' ||
     process.env.JEST_WORKER_ID !== undefined ||
@@ -160,6 +162,7 @@ export const defaultGoogleGeminiTransport: GeminiHttpTransport = async ({
     throw new Error('TEST_ENVIRONMENT_OUTBOUND_BLOCKED: Mock transport must be provided in tests');
   }
 
+  // Gọi trực tiếp endpoint Google Gemini bằng `fetch` kèm tín hiệu ngắt khi quá thời gian chờ
   const response = await fetch(endpoint, {
     method: 'POST',
     headers,
@@ -183,17 +186,13 @@ export const defaultGoogleGeminiTransport: GeminiHttpTransport = async ({
 };
 
 /**
- * Gemini Advisory Adapter.
- * Implements safe, offline-first Gemini AI advisory generation with:
- * - Shared singleton/process-wide cache and atomic quota reservation
- * - In-flight Promise deduplication (single-flight)
- * - Minimal de-identified payload
- * - Locked HTTPS Google endpoint
- * - Hard AbortController timeout (default 4500ms)
- * - Zero retries on 429/5xx
- * - In-memory deduplication cache (10-minute TTL, bounded max 500 entries)
- * - Daily budget enforcement (UTC-based reset)
- * - Strict schema & immutability validation
+ * Bộ điều phối gọi Google Gemini AI theo chế độ an toàn:
+ * - Tự chạy offline (Safe Fallback) khi chưa cấu hình API key hoặc hết lượt gọi ngày
+ * - Ghi nhớ kết quả tạm trên RAM trong 10 phút theo mã băm bài làm (tối đa 500 mục, giảm gọi trùng)
+ * - Gộp nhiều yêu cầu giống nhau đang bay cùng lúc (single-flight) để không tốn thêm lượt gọi
+ * - Chỉ gửi gói dữ liệu số liệu đã xóa sạch tên tuổi/email/bài tự luận thô
+ * - Khóa chặt endpoint Google chính chủ và tự ngắt sau 4500ms (không retry khi lỗi 429/5xx)
+ * - Kiểm duyệt đầu ra JSON chặt chẽ, cấm AI tự sửa điểm hay tự viết văn tự do
  */
 export class GeminiAdvisoryAdapter {
   private static sharedInstance: GeminiAdvisoryAdapter | null = null;
@@ -205,7 +204,7 @@ export class GeminiAdvisoryAdapter {
 
   private readonly config: GeminiAdvisoryConfig;
   private readonly transport: GeminiHttpTransport;
-  private readonly cacheTtlMs = 10 * 60 * 1000; // 10 minutes
+  private readonly cacheTtlMs = 10 * 60 * 1000; // Thời hạn giữ kết quả tạm trên RAM: 10 phút
 
   constructor(
     config?: Partial<GeminiAdvisoryConfig>,
@@ -228,7 +227,7 @@ export class GeminiAdvisoryAdapter {
   }
 
   /**
-   * Access or initialize the shared singleton instance.
+   * Lấy lại hoặc khởi tạo thực thể adapter dùng chung cho toàn bộ tiến trình server.
    */
   public static getSharedInstance(
     config?: Partial<GeminiAdvisoryConfig>,
@@ -241,7 +240,7 @@ export class GeminiAdvisoryAdapter {
   }
 
   /**
-   * Reset process-wide in-memory cache, in-flight promises and budget counters (for tests/resets).
+   * Xóa sạch cache RAM, hàng đợi đang bay và bộ đếm lượt gọi trong ngày (dùng khi reset hoặc chạy test).
    */
   public static resetSharedState(): void {
     GeminiAdvisoryAdapter.sharedCache.clear();
@@ -271,7 +270,7 @@ export class GeminiAdvisoryAdapter {
   }
 
   /**
-   * Inspect current configuration state (safe for logs, secret key omitted).
+   * Trả về trạng thái cấu hình hiện tại để kiểm tra vận hành (ẩn API key thật để giữ bí mật).
    */
   public getConfigSummary() {
     return {
@@ -289,14 +288,14 @@ export class GeminiAdvisoryAdapter {
   }
 
   /**
-   * Reset in-memory cache and budget counters (useful for unit tests).
+   * Đặt lại cache RAM và bộ đếm lượt gọi (tiện lợi khi viết unit test).
    */
   public resetStateForTesting() {
     GeminiAdvisoryAdapter.resetSharedState();
   }
 
   /**
-   * Returns an AiAdvisoryProviderHook suitable for passing to generatePlacementAiAdvisory.
+   * Tạo hàm hook truyền sang generatePlacementAiAdvisory để dịch vụ đầu vào gọi được Gemini AI.
    */
   public createHook(): AiAdvisoryProviderHook {
     return async (input: AiAdvisoryCustomProviderInput): Promise<AiAdvisoryRawCandidate> => {
@@ -305,35 +304,37 @@ export class GeminiAdvisoryAdapter {
   }
 
   /**
-   * Main execution method for Gemini AI Advisory.
+   * Luồng thực thi chính mỗi khi cần Gemini AI tư vấn cho một lượt thi:
+   * 1. Kiểm tra công tắc bật AI & API key -> 2. Tạo gói JSON ẩn danh -> 3. Tra cache 10 phút ->
+   * 4. Trừ lượt gọi trong ngày -> 5. Gọi API Google Gemini (tối đa 4,5 giây) -> 6. Kiểm duyệt JSON trả về.
    */
   public async executeAdvisory(
     input: AiAdvisoryCustomProviderInput,
     attemptId?: string,
   ): Promise<AiAdvisoryRawCandidate> {
     this.config.operationGuard?.();
-    // 1. Guard: Check if provider is enabled
+    // 1. Chốt chặn: Kiểm tra xem provider có đang bật chế độ GEMINI hay không
     if (this.config.provider !== 'GEMINI') {
       throw new Error('PROVIDER_DISABLED: Provider is not GEMINI');
     }
 
-    // 2. Guard: Check operator staging gate
+    // 2. Chốt chặn: Kiểm tra công tắc cho phép chạy môi trường staging/live
     if (!this.config.stagingEnabled) {
       throw new Error(
         'STAGING_DISABLED_BY_POLICY: Staging gate PLACEMENT_AI_ADVISORY_STAGING_ENABLED is not true',
       );
     }
 
-    // 3. Guard: Check API key presence
+    // 3. Chốt chặn: Kiểm tra đã nạp GEMINI_API_KEY chưa
     if (!this.config.apiKey || !this.config.apiKey.trim()) {
       throw new Error('NO_EXTERNAL_AI_KEY_CONFIGURED: Missing GEMINI_API_KEY');
     }
 
-    // 4. Build minimal de-identified payload
+    // 4. Đóng gói bảng thống kê sạch đã xóa thông tin cá nhân (JSON ẩn danh)
     const payload = this.buildDeidentifiedPayload(input);
     const evidenceDigest = this.computeEvidenceDigest(payload);
     const trustedAttemptId = attemptId || input.attemptId;
-    // Strict isolation requirement: If no trusted server-side attemptId exists, FAIL-CLOSED on cache (do not share or persist in cache).
+    // Cô lập nghiêm ngặt theo từng lượt thi: nếu không có attemptId hợp lệ thì không dùng cache chung để tránh lẫn kết quả
     const isCacheEligible =
       !!trustedAttemptId &&
       trustedAttemptId !== 'attempt' &&
@@ -342,7 +343,7 @@ export class GeminiAdvisoryAdapter {
       ? `attempt:${createHash('sha256').update(trustedAttemptId!).digest('hex')}:${evidenceDigest}`
       : null;
 
-    // 5. Check de-duplication cache (TTL 10 min, zero quota consumed)
+    // 5. Kiểm tra bộ nhớ tạm (cache 10 phút): có sẵn thì trả luôn, không tốn lượt gọi AI
     if (cacheKey) {
       const cached = GeminiAdvisoryAdapter.sharedCache.get(cacheKey);
       const now = Date.now();
@@ -351,18 +352,17 @@ export class GeminiAdvisoryAdapter {
       }
       if (cached) GeminiAdvisoryAdapter.sharedCache.delete(cacheKey);
 
-      // 6. Check in-flight duplicate (single-flight, zero additional quota consumed)
+      // 6. Nếu cùng bài thi đang có một yêu cầu gọi Gemini chưa xong thì dùng chung luôn (single-flight)
       const existingFlight = GeminiAdvisoryAdapter.inFlight.get(cacheKey);
       if (existingFlight) {
         return await existingFlight;
       }
     }
 
-    // 7. Atomic reservation BEFORE awaiting transport:
-    // Synchronously enforce budget and reserve call count in single-threaded event loop tick.
+    // 7. Trừ trước 1 lượt trong hạn mức ngày ngay trước khi gửi yêu cầu ra mạng
     this.enforceBudgetLimitAndReserve();
 
-    // 8. Launch execution promise and register in-flight
+    // 8. Khởi tạo promise gọi API Google Gemini và lưu vào danh sách đang chạy (inFlight)
     const flightPromise = (async () => {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -382,7 +382,7 @@ ${JSON.stringify(payload)}`,
             },
           ],
           generationConfig: {
-            // The documented 2.5 migration target no longer supports sampling controls.
+            // Model gemini-3.5-flash-lite không hỗ trợ tham số temperature nên chỉ gắn khi dùng các bản khác
             ...(this.config.model === 'gemini-3.5-flash-lite' ? {} : { temperature: 0.2 }),
             maxOutputTokens: 1024,
             responseMimeType: 'application/json',
@@ -395,6 +395,7 @@ ${JSON.stringify(payload)}`,
         const deadline = new Promise<never>((_, reject) => {
           timeoutReject = reject;
         });
+        // Đặt đồng hồ đếm ngắt kết nối nếu Gemini phản hồi quá timeoutMs (mặc định 4500ms)
         const timeoutId = setTimeout(() => {
           controller.abort();
           timeoutReject(new Error('PROVIDER_TIMEOUT'));
@@ -425,7 +426,7 @@ ${JSON.stringify(payload)}`,
           clearTimeout(timeoutId);
         }
 
-        // 9. Process HTTP response status
+        // 9. Xử lý mã lỗi HTTP trả về từ Google Gemini (dừng ngay, không retry gây nghẽn)
         if (response.status === 429) {
           throw new Error('PROVIDER_RATE_LIMITED_429');
         }
@@ -436,10 +437,10 @@ ${JSON.stringify(payload)}`,
           throw new Error(`AI_PROVIDER_ERROR_HTTP_${response.status}`);
         }
 
-        // 10. Extract and validate structured response
+        // 10. Kiểm duyệt cấu trúc JSON từ Gemini và lắp thành câu tiếng Việt hoàn chỉnh
         const rawCandidate = this.extractAndValidateResponse(response.data, payload, input);
 
-        // 11. Bounded LRU-style cache insertion (max 500 entries)
+        // 11. Lưu kết quả vào bộ nhớ tạm tối đa 500 mục (hết chỗ thì xóa mục cũ nhất)
         if (cacheKey) {
           if (GeminiAdvisoryAdapter.sharedCache.size >= GeminiAdvisoryAdapter.MAX_CACHE_ENTRIES) {
             const oldestKey = GeminiAdvisoryAdapter.sharedCache.keys().next().value;
@@ -468,7 +469,7 @@ ${JSON.stringify(payload)}`,
   }
 
   /**
-   * Synchronously enforce daily budget with UTC date reset and reserve counter atomically.
+   * Kiểm tra và trừ trước hạn mức lượt gọi Gemini AI theo từng ngày (UTC) để tránh vượt chi phí.
    */
   private enforceBudgetLimitAndReserve() {
     const today = new Date().toISOString().slice(0, 10);
@@ -487,12 +488,13 @@ ${JSON.stringify(payload)}`,
       );
     }
 
-    // Atomic pre-increment: Counts attempted network dispatches before awaiting I/O.
+    // Cộng bộ đếm ngay trước khi gửi request ra mạng để tránh nhiều luồng vượt quá hạn mức
     GeminiAdvisoryAdapter.sharedCallsToday++;
   }
 
   /**
-   * Extract raw text response from Gemini structure and validate JSON schema.
+   * Bóc tách JSON từ câu trả lời của Gemini và kiểm duyệt chặt:
+   * ưu tiên đi qua khuôn BR136_V1 (renderStructuredAdvice), cấm AI tự viết văn xuôi hay bịa điểm/link.
    */
   private extractAndValidateResponse(
     geminiResponse: any,
@@ -532,7 +534,7 @@ ${JSON.stringify(payload)}`,
       throw new Error('INVALID_AI_OUTPUT_SCHEMA: Missing required advisory strings');
     }
 
-    // Enforce reasonable length limits
+    // Giới hạn độ dài văn bản tối đa tránh AI trả về nội dung quá dài
     if (
       parsed.diagnosisAdvisory.length > 1200 ||
       parsed.classFitAdvisory.length > 1200 ||
@@ -541,7 +543,7 @@ ${JSON.stringify(payload)}`,
       throw new Error('INVALID_AI_OUTPUT_SCHEMA: Advisory text exceeds maximum character length');
     }
 
-    // Check for forbidden fake claims
+    // Chặn các câu cam kết sai quy định hoặc giả mạo điểm TOEIC chính thức
     const fullText = `${parsed.diagnosisAdvisory} ${parsed.classFitAdvisory} ${parsed.selfStudyAdvisory}`;
     const forbiddenPattern =
       /ETS\s+scaled|TOEIC\s+chính\s+thức:\s*\d{3}|chắc\s+chắn\s+đỗ|tuyển\s+thẳng/i;
@@ -549,7 +551,7 @@ ${JSON.stringify(payload)}`,
       throw new Error('SCORE_OR_ELIGIBILITY_MUTATION_BLOCKED: Forbidden score or guarantee claim');
     }
 
-    // Verify claimedCorrectCount
+    // Kiểm tra AI không được sửa số câu làm đúng
     if (
       parsed.claimedCorrectCount !== undefined &&
       parsed.claimedCorrectCount !== payload.overallSummary.lrCorrectCount
@@ -557,7 +559,7 @@ ${JSON.stringify(payload)}`,
       throw new Error('SCORE_OR_ELIGIBILITY_MUTATION_BLOCKED: Mismatched claimed correct count');
     }
 
-    // Verify claimedEligibleCourseVersionIds
+    // Kiểm tra AI chỉ được nhắc tới các mã khóa học nằm trong danh sách đủ điều kiện
     const eligibleSet = new Set(payload.eligibleCourseVersions.map((c) => c.courseVersionId));
     if (
       Array.isArray(parsed.claimedEligibleCourseVersionIds) &&
@@ -566,7 +568,7 @@ ${JSON.stringify(payload)}`,
       throw new Error('SCORE_OR_ELIGIBILITY_MUTATION_BLOCKED: Contains unapproved courseVersionId');
     }
 
-    // Verify URLs
+    // Kiểm tra mọi đường dẫn đính kèm đều phải nằm trong danh sách bài học nội bộ hợp lệ
     const allowlistedSet = new Set(payload.allowlistedInternalPaths);
     const urlMatches =
       fullText.match(/https?:\/\/[^\s)>"]+|\/knowledge\/articles\/[a-zA-Z0-9_-]+/g) ?? [];
@@ -581,7 +583,9 @@ ${JSON.stringify(payload)}`,
   }
 
   /**
-   * Build minimal de-identified payload from input data.
+   * Gom toàn bộ dữ liệu đầu vào thành gói JSON ẩn danh sạch (tối đa 48 KB):
+   * gồm tổng kết Nghe-Đọc, tỷ lệ từng Part/chuyên đề, điểm Nói/Viết (nếu có),
+   * danh sách chương trình đủ điều kiện đã xếp hạng và link bài tự học hợp lệ.
    */
   public buildDeidentifiedPayload(input: AiAdvisoryCustomProviderInput): DeidentifiedPromptPayload {
     const d = input.diagnosis;
@@ -678,7 +682,7 @@ ${JSON.stringify(payload)}`,
         })),
       ),
     };
-    // Stable object keys; preserve ranked arrays. Hard bound rather than silently truncating evidence.
+    // Sắp xếp khóa JSON cố định để hash cache luôn giống nhau; giới hạn cứng kích thước tối đa 48 KB
     const normalized = JSON.parse(stableJson(payload)) as DeidentifiedPromptPayload;
     if (Buffer.byteLength(JSON.stringify(normalized), 'utf8') > 48000)
       throw new Error('AI_CONTEXT_TOO_LARGE');
@@ -686,7 +690,7 @@ ${JSON.stringify(payload)}`,
   }
 
   /**
-   * Compute canonical evidence digest hash for deduplication cache.
+   * Băm SHA-256 gói dữ liệu đầu vào + tên model để tạo khóa nhận diện trùng lặp cho bộ nhớ tạm.
    */
   private computeEvidenceDigest(payload: DeidentifiedPromptPayload): string {
     return createHash('sha256')
@@ -695,6 +699,7 @@ ${JSON.stringify(payload)}`,
   }
 }
 
+// Chuyển object thành chuỗi JSON đã sắp xếp thứ tự thuộc tính theo bảng chữ cái để tính hash ổn định
 function stableJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>
     v && typeof v === 'object' && !Array.isArray(v)

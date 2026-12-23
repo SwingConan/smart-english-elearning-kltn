@@ -23,6 +23,8 @@ function formatVnd(amount: number | null | undefined, pricingType?: string) {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
 }
 
+// Mục 3 trang kết quả: phía trên hiện "Nhận định ghép lớp" (do Gemini AI xếp thứ tự ưu tiên khóa học),
+// phía dưới hiện danh sách các Thẻ lớp chi tiết (do bộ quy tắc hệ thống tự lọc động từ cơ sở dữ liệu).
 export function PlacementClassMatches({
   matching,
   recommendation,
@@ -165,6 +167,7 @@ export function PlacementClassMatches({
         ) : null}
         {aiClassFitAdvisory && aiClassFitAdvisory.trim() !== recommendation?.overallSummaryVi?.trim() ? (
           <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs leading-5 text-indigo-950 space-y-1.5">
+            {/* Khối 2 từ Gemini AI: nối điểm yếu đầu vào với thứ tự chương trình ưu tiên và các lớp đang mở */}
             <p className="font-bold text-indigo-800">Nhận định ghép lớp theo kết quả:</p>
             <ul className="space-y-1">
               {aiClassFitAdvisory
@@ -205,6 +208,7 @@ export function PlacementClassMatches({
 
       {recommendation && recommendation.availableClasses.length > 0 ? (
         <div className="space-y-4">
+          {/* Thẻ lớp chi tiết & lý do đạt ngưỡng điểm bên dưới được bộ quy tắc hệ thống tính trực tiếp từ CSDL (không phải AI tự viết) */}
           <h3 className="text-base font-bold text-slate-900">
             Các lớp đang mở phù hợp với kết quả của bạn ({recommendation.availableClasses.length})
           </h3>

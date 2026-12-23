@@ -731,7 +731,7 @@ function getManifestLookup() {
       }
     }
   } catch {
-    // Fallback gracefully if manifest files are not on disk in an isolated environment
+    // Bỏ qua an toàn nếu không có sẵn file manifest trên đĩa khi chạy trong môi trường cô lập
   }
   cachedManifestLookup = { byStem, byPartOrder };
   return cachedManifestLookup;
@@ -841,6 +841,8 @@ export interface DbQuestionMetadataMap {
   };
 }
 
+// Bộ luật cứng tự động thống kê chi tiết bài làm theo từng Part và từng mảng kiến thức
+// (chỉ kết luận điểm yếu khi làm đủ số câu tối thiểu, mặc định minSamples = 3)
 export function buildPlacementStructuredDiagnosis(input: {
   snapshot: PlacementSnapshot;
   sourceDigest: string;
@@ -1383,6 +1385,8 @@ export function buildPlacementStructuredDiagnosis(input: {
   };
 }
 
+// Lọc tối đa 5 mảng kiến thức yếu nhất (tỷ lệ đúng < 65%) và đối chiếu với kho bài viết đã xuất bản
+// thông qua liên kết gắn trên câu hỏi để tạo danh sách tài liệu ôn tập an toàn (allowlist)
 export function buildSelfStudyGuidance(input: {
   diagnosis: PlacementStructuredDiagnosis;
   allowlistedArticles: {
@@ -1498,6 +1502,8 @@ export function sanitizeLearnerTextForPrompt(raw: string | null | undefined): {
   return { sanitized, hadInjectionPattern };
 }
 
+// Hàm điều phối lớp tư vấn AI: ưu tiên gọi Gemini AI trong thời gian giới hạn;
+// nếu Gemini tắt, quá giờ, lỗi mạng hoặc trả sai quy tắc thì tự động chuyển về kịch bản dự phòng (Safe Fallback)
 export async function generatePlacementAiAdvisory(input: {
   attemptId?: string;
   diagnosis: PlacementStructuredDiagnosis;
@@ -1509,7 +1515,7 @@ export async function generatePlacementAiAdvisory(input: {
   timeoutMs?: number;
 }): Promise<PlacementAiAdvisoryOutput> {
   const combinedText = (input.learnerTextSamples ?? []).join(' ');
-  sanitizeLearnerTextForPrompt(combinedText); // Detection only; never forward student text.
+  sanitizeLearnerTextForPrompt(combinedText); // Chỉ kiểm tra phát hiện mẫu tiêm prompt; tuyệt đối không gửi bài viết của học viên cho AI.
   const allowlistSet = new Set(input.allowlistedPaths);
 
   const deterministicOutput = buildDeterministicAdvisoryOutput(
@@ -1610,7 +1616,7 @@ export async function generatePlacementAiAdvisory(input: {
 
     const fullText = `${candidate.diagnosisAdvisory} ${candidate.classFitAdvisory} ${candidate.selfStudyAdvisory}`;
 
-    // 1. Forbidden marketing / false guarantees
+    // 1. Chặn các câu quảng cáo sai sự thật hoặc cam kết đầu ra/điểm TOEIC chính thức
     const forbiddenPattern =
       /ETS\s+scaled|TOEIC\s+chính\s+thức:\s*\d{3}|chắc\s+chắn\s+đỗ|tuyển\s+thẳng|cam\s+kết\s+đầu\s+ra/i;
     if (forbiddenPattern.test(fullText)) {
@@ -1625,7 +1631,7 @@ export async function generatePlacementAiAdvisory(input: {
       };
     }
 
-    // 2. Score mutation detection in free text (even when claimedCorrectCount property is omitted):
+    // 2. Chặn trường hợp văn bản tự ý sửa số câu đúng (kể cả khi bỏ qua thuộc tính claimedCorrectCount)
     const scoreFractionMatches = fullText.matchAll(/\b(\d{1,3})\s*\/\s*(\d{1,3})\b/g);
     for (const match of scoreFractionMatches) {
       const claimedVal = Number(match[1]);
@@ -1645,7 +1651,7 @@ export async function generatePlacementAiAdvisory(input: {
       }
     }
 
-    // 3. Unauthorized course version ID references in free text:
+    // 3. Chặn việc tự ý nhắc tới mã phiên bản khóa học không nằm trong danh sách đủ điều kiện
     const referencedCourseIds = fullText.match(/\bver-[a-zA-Z0-9_-]+\b/g) ?? [];
     for (const refId of referencedCourseIds) {
       if (!deterministicEligibleIds.has(refId)) {
@@ -1661,7 +1667,7 @@ export async function generatePlacementAiAdvisory(input: {
       }
     }
 
-    // 4. Productive skills (Speaking / Writing) fabrication defense:
+    // 4. Chống bịa đặt điểm số cho kỹ năng Nói / Viết khi giảng viên chưa chấm và công bố
     const speakingProd = input.diagnosis.productiveSkills.find((p) => p.skill === 'SPEAKING');
     const writingProd = input.diagnosis.productiveSkills.find((p) => p.skill === 'WRITING');
     const speakingPublished = speakingProd && speakingProd.status === 'PUBLISHED';
@@ -1724,7 +1730,7 @@ export async function generatePlacementAiAdvisory(input: {
       selfStudyGuidance: input.selfStudyGuidance,
       sanitizedLearnerContext: '',
     });
-    // Revalidate after await against current server context; custom hooks cannot bypass this boundary.
+    // Đối chiếu lại lần nữa sau khi await với ngữ cảnh hiện tại của máy chủ để đảm bảo an toàn tuyệt đối
     return {
       providerStatus: 'CONNECTED_UNVERIFIED',
       liveVerified: false,
@@ -1771,6 +1777,7 @@ export async function generatePlacementAiAdvisory(input: {
   }
 }
 
+// Kịch bản dự phòng (Safe Fallback): tự lắp đầy đủ nhận xét, gợi ý lớp và bài ôn tập từ bộ quy tắc cứng khi Gemini không khả dụng
 function buildDeterministicAdvisoryOutput(
   diagnosis: PlacementStructuredDiagnosis,
   recommendation: PlacementStructuredRecommendation,

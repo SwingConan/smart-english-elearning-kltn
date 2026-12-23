@@ -401,6 +401,7 @@ function WorkflowHome() {
         </section>
       ) : staffTab === 'config' ? (
         <div className="space-y-5">
+          {/* Khu vực dành cho Quản lý Học vụ Học viên tạo/duyệt bảng luật ngưỡng điểm CRITERIA gắn theo Mã phiên bản chương trình */}
           {canAuthorAnyPolicy && (
             <details className="workspace-card">
               <summary className="cursor-pointer text-base font-bold text-slate-900 select-none">
@@ -1660,6 +1661,7 @@ function Result({ id }: { id: string }) {
   const [advisoryBusy, setAdvisoryBusy] = useState(false);
   const [advisoryNotice, setAdvisoryNotice] = useState('');
   const autoAdvisoryFiredRef = useRef<string | null>(null);
+  // Gọi API /advisory để lấy phân tích từ Gemini AI (tự động khi vừa mở trang kết quả hoặc khi bấm nút Phân tích lại)
   const requestAdvisory = useCallback(
     async (isAuto = false) => {
       if (advisoryBusy) return;
@@ -1709,7 +1711,7 @@ function Result({ id }: { id: string }) {
                 }
               })
               .catch(() => {
-                /* Keep deterministic diagnosis safely without disrupting display */
+                /* Giữ nguyên kết quả phân tích quy tắc cứng một cách an toàn, không làm gián đoạn màn hình */
               });
           }
         }
@@ -1941,6 +1943,7 @@ function Result({ id }: { id: string }) {
 
               {d.diagnosis && d.aiAdvisory.diagnosisAdvisory ? (
                 <div className="rounded-xl border border-indigo-100 bg-indigo-50/35 p-4 text-sm space-y-1.5">
+                  {/* Khối 1 do Gemini AI chọn lọc (lắp câu tiếng Việt từ tối đa 5 mã mảng kiến thức yếu nhất; tự lùi về quy tắc nếu AI tắt) */}
                   <p className="text-xs font-bold uppercase tracking-wider text-indigo-800">
                     {aiLiveActive
                       ? 'Nhận xét chuyên sâu từ Gemini AI'
@@ -1950,7 +1953,7 @@ function Result({ id }: { id: string }) {
                 </div>
               ) : null}
 
-              {/* 2A. Điểm mạnh vs Lỗi sai cần sửa — trọng tâm dễ đọc nhất */}
+              {/* 2A. Điểm mạnh vs Lỗi sai cần sửa — do bộ quy tắc của hệ thống tự tính trực tiếp từ bài làm (không qua Gemini) */}
               {d.diagnosis &&
               (d.diagnosis.strengths.length > 0 || d.diagnosis.improvements.length > 0) ? (
                 <div className="grid gap-4 lg:grid-cols-2 pt-1">

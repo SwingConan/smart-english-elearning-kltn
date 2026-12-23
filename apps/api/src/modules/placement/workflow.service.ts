@@ -1566,6 +1566,7 @@ export class PlacementWorkflowService {
   public static resetSharedAdapter() {
     PlacementWorkflowService.sharedGeminiAdvisoryAdapter = null;
   }
+  // Chọn nguồn xử lý AI: ưu tiên mock khi chạy test, còn trên hệ thống thật nếu bật PROVIDER=GEMINI thì dùng GeminiAdvisoryAdapter
   private resolveEffectiveAiProviderHook(): AiAdvisoryProviderHook | null {
     if (this.aiProviderHookForTest) {
       return this.aiProviderHookForTest;
@@ -1583,6 +1584,9 @@ export class PlacementWorkflowService {
     }
     return null;
   }
+  // Tổng hợp toàn bộ kết quả kiểm tra đầu vào:
+  // (1) Trong transaction DB: chấm Nghe-Đọc, đọc điểm Nói/Viết giảng viên đã công bố, chạy luật chẩn đoán, lọc lớp đang mở & bài tự học
+  // (2) Ra khỏi transaction DB (để không khóa bảng dữ liệu): mới gọi Gemini AI qua generatePlacementAiAdvisory (có Safe Fallback)
   async diagnostic(actor: AuthorityActor, id: string, requestAdvisory = true) {
     const { advisoryInput, ...result } = await this.run(actor, async (tx) => {
       const ctx = await this.owned(tx, actor, id),
@@ -1807,7 +1811,7 @@ export class PlacementWorkflowService {
         advisoryInput,
       };
     });
-    // The provider deadline must never hold the workflow transaction/global DB lock.
+    // Hạn mức thời gian gọi Gemini AI tuyệt đối không được giữ khóa transaction của cơ sở dữ liệu
     const effectiveHook = this.resolveEffectiveAiProviderHook();
     const aiAdvisory = await generatePlacementAiAdvisory({
       ...advisoryInput,
@@ -1820,6 +1824,8 @@ export class PlacementWorkflowService {
     });
     return { ...result, aiAdvisory, aiProviderReady: !!effectiveHook };
   }
+  // Bộ lọc quy tắc cứng đối chiếu điểm bài thi với chính sách CRITERIA mới nhất và bảng lớp học thật (class_offerings):
+  // chỉ giữ các lớp đang mở (OPEN), còn chỗ, đã duyệt điều khoản, khớp phạm vi kỹ năng (LR/4 kỹ năng) và đủ lịch giảng dạy
   private async match(
     tx: Tx,
     mode: 'LR' | 'FOUR_SKILLS',
@@ -2016,6 +2022,8 @@ export class PlacementWorkflowService {
       classes,
     };
   }
+  // Đánh giá từng phiên bản chương trình học trong chính sách CRITERIA và sắp thứ bậc trước khi gửi cho Gemini:
+  // 1. RECOMMENDED_PRIORITY (ưu tiên chính, có lớp mở) -> 2. ELIGIBLE_ALTERNATIVE (thay thế) -> 3. ELIGIBLE_NO_OPEN_CLASS (hết chỗ)
   private async buildDetailedRecommendation(
     tx: Tx,
     mode: 'LR' | 'FOUR_SKILLS',

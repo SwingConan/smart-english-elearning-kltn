@@ -40,7 +40,7 @@ class WorkflowPrivacy implements NestInterceptor {
     return next.handle();
   }
 }
-// Current server role/grant/session and attempt ownership are checked inside each transaction.
+// Quyền vai trò, quyền phân công hiện tại trên máy chủ và quyền sở hữu lượt thi được kiểm tra bên trong từng transaction.
 @Controller('v2/placement/workflow')
 @UseInterceptors(WorkflowPrivacy)
 export class PlacementWorkflowController {
@@ -170,6 +170,7 @@ export class PlacementWorkflowController {
   ) {
     return this.s.publish(actor(u, r), id, b);
   }
+  // API chỉ đọc kết quả chấm & thống kê quy tắc cứng của hệ thống (chưa kích hoạt gọi Gemini AI)
   @Get('attempts/:id/diagnostic') diagnostic(
     @CurrentUser() u: PublicUser,
     @Req() r: Request,
@@ -177,6 +178,7 @@ export class PlacementWorkflowController {
   ) {
     return this.s.diagnostic(actor(u, r), id, false);
   }
+  // API kích hoạt Gemini AI phân tích bảng thống kê ẩn danh, chọn lỗi trọng tâm, xếp hạng lớp & gợi ý tự học
   @Post('attempts/:id/advisory')
   @HttpCode(200)
   advisory(
